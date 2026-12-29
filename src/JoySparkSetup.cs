@@ -6,12 +6,39 @@ using System.Reflection;
 using System.Windows.Forms;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 
 internal static class JoySparkSetup {
     const string Payload = "JoySpark.Payload";
     static readonly string[] Required = { "JoyWallpaperTrigger.exe", "JoyWallpaperUI.exe", @"Independent\JoyWallpaperPlayer.exe", @"Independent\Microsoft.Web.WebView2.Core.dll", @"Independent\Microsoft.Web.WebView2.Wpf.dll", @"Independent\WebView2Loader.dll" };
     static readonly string[] Samples = {"Static","Motion","Thumbs"};
+    // Do not follow directory junctions or symbolic links when updating user data.
+    internal static void RejectReparse(string path) {
+        string current = Path.GetFullPath(path);
+        while (!String.IsNullOrEmpty(current)) {
+            try {
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Unsafe linked installation path: " + current);
+            } catch (FileNotFoundException) {} catch (DirectoryNotFoundException) {}
+            string parent = Path.GetDirectoryName(current);
+            if (String.IsNullOrEmpty(parent) || String.Equals(parent,current,StringComparison.OrdinalIgnoreCase)) break;
+            current = parent;
+        }
+    }
+    internal static string HashFile(string path) {
+        using (var sha = SHA256.Create())
+        using (var input = File.OpenRead(path))
+            return Convert.ToBase64String(sha.ComputeHash(input));
+    }
+    internal static void VerifiedCopy(string source, string target, bool overwrite) {
+        RejectReparse(source); RejectReparse(target);
+        string expected = HashFile(source);
+        File.Copy(source, target, overwrite);
+        if (!String.Equals(expected, HashFile(target), StringComparison.Ordinal))
+            throw new IOException("Installation file integrity check failed.");
+    }
     static void Extract(string dir) {
+        RejectReparse(dir);
         Directory.CreateDirectory(dir);
         using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(Payload))
         using (ZipArchive zip = new ZipArchive(stream, ZipArchiveMode.Read)) {
@@ -19,6 +46,7 @@ internal static class JoySparkSetup {
             foreach (ZipArchiveEntry entry in zip.Entries) {
                 string path = Path.GetFullPath(Path.Combine(root, entry.FullName));
                 if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new IOException("Invalid installer entry.");
+                RejectReparse(path);
                 if (String.IsNullOrEmpty(entry.Name)) { Directory.CreateDirectory(path); continue; }
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 entry.ExtractToFile(path, false);
@@ -37,30 +65,47 @@ internal static class JoySparkSetup {
         return false;
     }
     static void Install(string stage, string dest) {
+        RejectReparse(stage); RejectReparse(dest);
+        foreach(string relative in Required) {
+            RejectReparse(Path.Combine(stage,relative));
+            RejectReparse(Path.Combine(dest,relative));
+        }
         if (!Directory.Exists(dest)) { Directory.Move(stage,dest); return; }
         if ((File.GetAttributes(dest)&FileAttributes.ReparsePoint)!=0 || !File.Exists(Path.Combine(dest,Required[0]))) throw new IOException("Existing folder is not a recognized JoySpark installation.");
         if (AppRunning(dest)) throw new IOException("Exit JoySpark from its tray icon, then try again.");
         string backup=Path.Combine(Path.GetDirectoryName(stage), "rollback-"+Guid.NewGuid().ToString("N"));
+        RejectReparse(backup);
         Directory.CreateDirectory(backup);
         var changed=new System.Collections.Generic.List<string>();
         var added=new System.Collections.Generic.List<string>();
+        bool recovered = false;
         try {
             foreach(string relative in Required) {
                 string target=Path.Combine(dest,relative), source=Path.Combine(stage,relative), saved=Path.Combine(backup,relative);
+                RejectReparse(target);
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
                 if(File.Exists(target)) {
                     Directory.CreateDirectory(Path.GetDirectoryName(saved));
-                    File.Copy(target,saved);
+                    VerifiedCopy(target,saved,false);
                     changed.Add(relative);
                 } else added.Add(relative);
-                File.Copy(source,target,true);
+                VerifiedCopy(source,target,true);
             }
             // Preserve existing personal library, wallpapers and settings.
+            recovered = true;
         } catch {
-            foreach(string relative in changed) File.Copy(Path.Combine(backup,relative),Path.Combine(dest,relative),true);
-            foreach(string relative in added) File.Delete(Path.Combine(dest,relative));
+            try {
+                foreach(string relative in changed) VerifiedCopy(Path.Combine(backup,relative),Path.Combine(dest,relative),true);
+                foreach(string relative in added) {
+                    string path = Path.Combine(dest,relative);
+                    RejectReparse(path); File.Delete(path);
+                }
+                recovered = true;
+            } catch (Exception rollbackError) {
+                throw new IOException("Update rollback failed. Recovery files preserved at: " + backup, rollbackError);
+            }
             throw;
-        } finally { try { Directory.Delete(backup,true); } catch {} }
+        } finally { if(recovered) { try { Directory.Delete(backup,true); } catch {} } }
     }
     static void Shortcut(string path,string target,string args) {
         Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -83,6 +128,10 @@ internal static class JoySparkSetup {
             string stage=Path.Combine(root,"stage"), dest=Path.Combine(root,"target");
             Extract(stage); Install(stage,dest);
             foreach(string p in Required) if(!File.Exists(Path.Combine(dest,p))) return 2;
+            string check=Path.Combine(root,"integrity-test.txt");
+            File.WriteAllText(check,"integrity fixture");
+            VerifiedCopy(check,check+".copy",false);
+            if(HashFile(check)!=HashFile(check+".copy")) return 5;
             string marker=Path.Combine(dest,"user-settings.txt"); File.WriteAllText(marker,"preserve"); File.WriteAllText(Path.Combine(dest,"slideshow.txt"),"selected\n15"); File.WriteAllText(Path.Combine(dest,"slideshow-selection.txt"),"personal-wallpaper");
             Extract(stage); Install(stage,dest);
             if(File.ReadAllText(marker)!="preserve" || File.ReadAllText(Path.Combine(dest,"slideshow.txt"))!="selected\n15" || File.ReadAllText(Path.Combine(dest,"slideshow-selection.txt"))!="personal-wallpaper") return 3;
