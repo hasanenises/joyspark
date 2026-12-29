@@ -7,7 +7,7 @@ A lightweight, independent Windows wallpaper selector for static and live backgr
 
 [Download for Windows](https://github.com/hasanenises/joyspark/releases/latest) · [How to install](#quick-start) · [Features](#features)
 
-![JoySpark animated wallpaper carousel](docs/carousel-demo.gif)
+![JoySpark animated wallpaper carousel](https://raw.githubusercontent.com/hasanenises/joyspark/e9cfd6bc2f60b8eb1e8fa3bb1439c7d16918a16f/docs/carousel-demo.gif)
 
 [Watch the full-quality demo (MP4)](docs/joyspark-demo.mp4) · [View a static screenshot](docs/preview.png)
 
