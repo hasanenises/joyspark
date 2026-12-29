@@ -5,7 +5,7 @@
 
 A lightweight Windows wallpaper manager designed for smooth, effortless desktop customization.
 
-[Download JoySpark Setup](https://github.com/hasanenises/joyspark/releases/download/v0.1.1/JoySpark-Setup-x64.exe) · [How to install](#quick-start) · [Features](#features)
+[Download JoySpark Setup](https://github.com/hasanenises/joyspark/releases/latest/download/JoySpark-Setup-x64.exe) · [How to install](#quick-start) · [Features](#features)
 
 ![JoySpark animated wallpaper carousel](https://raw.githubusercontent.com/hasanenises/joyspark/5cb8489dc906feea30c02ed9eab526e4b536e011/docs/carousel-demo.gif)
 
@@ -15,7 +15,7 @@ A lightweight Windows wallpaper manager designed for smooth, effortless desktop 
 
 ## Quick start
 
-1. Download [JoySpark-Setup-x64.exe](https://github.com/hasanenises/joyspark/releases/download/v0.1.1/JoySpark-Setup-x64.exe).
+1. Download [JoySpark-Setup-x64.exe](https://github.com/hasanenises/joyspark/releases/latest/download/JoySpark-Setup-x64.exe).
 2. Double-click the setup file and select **Install**.
 3. Open JoySpark from your desktop or press **Alt + W**.
 
