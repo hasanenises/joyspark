@@ -282,27 +282,79 @@ namespace JoyWallpaper {
    Position(false,0);Loaded+=(s,e)=>{Activate();Focus();Dispatcher.BeginInvoke(new Action(()=>Position(true,300)),DispatcherPriority.ApplicationIdle);};
   }
   void CreateSlideshowPanel(){
-   slideshowPanel=new Border{Background=BrushOf("#f0162334"),BorderBrush=BrushOf("#7388a1"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),Padding=new Thickness(14),Width=300,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(16,50,0,0),Visibility=Visibility.Collapsed};
+   slideshowPanel=new Border{Background=BrushOf("#f0162334"),BorderBrush=BrushOf("#7388a1"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),Padding=new Thickness(14),Width=310,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(16,50,0,0),Visibility=Visibility.Collapsed};
    var panel=new StackPanel();panel.Children.Add(MenuText("SLIDESHOW",12,"#facc15",true));var summary=MenuText("",12,"#b7cce1");summary.Margin=new Thickness(0,5,0,10);panel.Children.Add(summary);
    var modes=new WrapPanel();panel.Children.Add(modes);var modeButtons=new Dictionary<string,Button>();
-   string[] labels={"Off","Static","Live","Mixed","Selected"};
-   for(int i=0;i<SlideshowSettings.Modes.Length;i++){
-    string mode=SlideshowSettings.Modes[i];var b=CompactButton(MakeButton(labels[i]));b.Margin=new Thickness(0,0,6,6);modeButtons[mode]=b;modes.Children.Add(b);
-    b.Click+=(s,e)=>{
-     if(mode=="selected"&&SlideshowSettings.ReadSelection(Manager.Root).Count==0){slideshowPanel.Visibility=Visibility.Collapsed;Manage();refreshSlideshow();return;}
-     try{var cfg=SlideshowSettings.Load(Manager.Root);cfg.Mode=mode;cfg.Save(Manager.Root);refreshSlideshow();}catch(Exception ex){summary.Text=ex.Message;}
-    };
-   }
-   var choose=CompactButton(MakeButton("Choose wallpapers"));choose.Margin=new Thickness(0,3,0,12);choose.HorizontalAlignment=HorizontalAlignment.Left;panel.Children.Add(choose);
-   choose.Click+=(s,e)=>{slideshowPanel.Visibility=Visibility.Collapsed;Manage();refreshSlideshow();};
+   panel.Children.Add(new Border{Height=1,Background=BrushOf("#40556f"),Margin=new Thickness(0,5,0,9)});
    panel.Children.Add(MenuText("CHANGE EVERY",12,"#facc15",true));var times=new WrapPanel{Margin=new Thickness(0,8,0,0)};panel.Children.Add(times);var intervalButtons=new Dictionary<int,Button>();
    foreach(int n in SlideshowSettings.Intervals){int minutes=n;var b=CompactButton(MakeButton(n+" min"));b.Margin=new Thickness(0,0,6,6);intervalButtons[n]=b;times.Children.Add(b);b.Click+=(s,e)=>{try{var cfg=SlideshowSettings.Load(Manager.Root);cfg.Minutes=minutes;cfg.Save(Manager.Root);refreshSlideshow();}catch(Exception ex){summary.Text=ex.Message;}};}
-   var note=MenuText("Rotation starts after you close the selector.",11,"#9eafc3");note.TextWrapping=TextWrapping.Wrap;note.Margin=new Thickness(0,5,0,0);panel.Children.Add(note);
+   var custom=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,10,0,0)};panel.Children.Add(custom);
+   custom.Children.Add(MenuText("Choose your wallpapers",16,"#eff6ff",true));
+   var customHint=MenuText("Select any static or live wallpaper, then save.",11,"#9eafc3");customHint.Margin=new Thickness(0,4,0,8);custom.Children.Add(customHint);
+   var toolbar=new StackPanel{Orientation=Orientation.Horizontal};custom.Children.Add(toolbar);
+   var filters=new[]{CompactButton(MakeButton("All")),CompactButton(MakeButton("Static")),CompactButton(MakeButton("Live"))};
+   foreach(var b in filters){b.Margin=new Thickness(0,0,6,6);toolbar.Children.Add(b);}
+   var board=new WrapPanel{Orientation=Orientation.Horizontal};
+   var scroll=new ScrollViewer{Content=board,Height=Math.Min(260,Math.Max(120,H-350)),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};custom.Children.Add(scroll);
+   var footer=new Grid{Margin=new Thickness(0,9,0,2)};footer.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});footer.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});custom.Children.Add(footer);
+   var chosenText=MenuText("0 selected",12,"#b7cce1",true);chosenText.VerticalAlignment=VerticalAlignment.Center;footer.Children.Add(chosenText);
+   var save=CompactButton(StyledButton("Save","#facc15","#142031","#facc15",true));Grid.SetColumn(save,1);footer.Children.Add(save);
+   var note=MenuText("Rotation starts after you close the selector.",11,"#9eafc3");note.TextWrapping=TextWrapping.Wrap;note.Margin=new Thickness(0,6,0,0);panel.Children.Add(note);
+
+   bool editing=false,adding=false;int filter=0,at=0;var staged=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var candidates=new List<Entry>();
+   var work=new Queue<Tuple<Entry,Image>>();var workLock=new object();bool workerRunning=false;
+   Action updateCount=delegate{chosenText.Text=staged.Count+" selected";save.IsEnabled=staged.Count>0;};
+   Action<Entry,Image> queueThumb=delegate(Entry entry,Image image){
+    if(String.IsNullOrEmpty(entry.Thumb))return;
+    lock(workLock){work.Enqueue(Tuple.Create(entry,image));if(workerRunning)return;workerRunning=true;}
+    var worker=new Thread(delegate(){while(true){
+     Tuple<Entry,Image> task;lock(workLock){if(work.Count==0){workerRunning=false;return;}task=work.Dequeue();}
+     try{if(!File.Exists(task.Item1.Thumb))VideoThumb.TryCreate(task.Item1.Path,task.Item1.Thumb);if(File.Exists(task.Item1.Thumb)){var bitmap=Manager.LoadImage(task.Item1.Thumb,220);Dispatcher.BeginInvoke(new Action(delegate{if(!closing&&editing)task.Item2.Source=bitmap;}),DispatcherPriority.Background);}}catch{}
+    }});worker.IsBackground=true;worker.SetApartmentState(ApartmentState.STA);worker.Start();
+   };
+   Action appendCards=delegate{
+    if(adding||!editing)return;adding=true;
+    try{
+     int end=Math.Min(at+12,candidates.Count);
+     for(;at<end;at++){
+      var entry=candidates[at];var tile=new System.Windows.Controls.Primitives.ToggleButton{Content=null,Width=202,Height=119,Margin=new Thickness(0,0,8,8),Padding=new Thickness(0),BorderThickness=new Thickness(0),Background=Brushes.Transparent,FocusVisualStyle=null,IsChecked=staged.Contains(entry.Path),Cursor=Cursors.Hand,ToolTip=entry.Name};System.Windows.Automation.AutomationProperties.SetName(tile,entry.Name);
+      var edge=new Border{Background=BrushOf("#172638"),CornerRadius=new CornerRadius(9),BorderThickness=new Thickness(2),Padding=new Thickness(2)};tile.Content=edge;var pic=new Grid{ClipToBounds=true};edge.Child=pic;
+      var art=new Image{Stretch=Stretch.UniformToFill};pic.Children.Add(art);
+      string thumbnail=entry.Motion?entry.Thumb:entry.Path;try{if(!String.IsNullOrEmpty(thumbnail)&&File.Exists(thumbnail))art.Source=Manager.LoadImage(thumbnail,220);else if(entry.Motion)queueThumb(entry,art);}catch{}
+      var shade=new Border{Background=BrushOf("#bb08121f"),Height=29,VerticalAlignment=VerticalAlignment.Bottom,IsHitTestVisible=false};pic.Children.Add(shade);
+      var label=MenuText((entry.Motion?"▶ ":"")+entry.Name,10,"#eff6ff",true);label.TextTrimming=TextTrimming.CharacterEllipsis;label.VerticalAlignment=VerticalAlignment.Bottom;label.Margin=new Thickness(7,0,7,7);label.IsHitTestVisible=false;pic.Children.Add(label);
+      var badge=MenuText("✓",15,"#facc15",true);badge.VerticalAlignment=VerticalAlignment.Top;badge.HorizontalAlignment=HorizontalAlignment.Right;badge.Margin=new Thickness(5);badge.IsHitTestVisible=false;pic.Children.Add(badge);
+      Action paint=delegate{bool on=tile.IsChecked==true;edge.BorderBrush=BrushOf(on?"#facc15":"#40546e");badge.Visibility=on?Visibility.Visible:Visibility.Collapsed;};
+      tile.Checked+=(sender,args)=>{staged.Add(entry.Path);paint();updateCount();};tile.Unchecked+=(sender,args)=>{staged.Remove(entry.Path);paint();updateCount();};paint();board.Children.Add(tile);
+     }
+    }finally{adding=false;}
+   };
+   Action renderGallery=delegate{
+    lock(workLock){work.Clear();}
+    candidates=Manager.Groups.SelectMany(g=>g).Where(e=>!e.Project&&(filter==0||(filter==1&&!e.Motion)||(filter==2&&e.Motion))).ToList();at=0;board.Children.Clear();
+    for(int k=0;k<filters.Length;k++){filters[k].Background=BrushOf(k==filter?"#facc15":"#233449");filters[k].Foreground=BrushOf(k==filter?"#142031":"#eaf0f8");}
+    appendCards();scroll.ScrollToTop();updateCount();
+   };
+   scroll.ScrollChanged+=(s,e)=>{if(editing&&scroll.VerticalOffset+scroll.ViewportHeight>=scroll.ExtentHeight-150&&at<candidates.Count)appendCards();};
+   for(int k=0;k<filters.Length;k++){int f=k;filters[k].Click+=(s,e)=>{filter=f;renderGallery();};}
+   Action hideCustom=delegate{editing=false;custom.Visibility=Visibility.Collapsed;slideshowPanel.Width=310;lock(workLock){work.Clear();}};
+   Action showCustom=delegate{
+    if(editing)return;editing=true;slideshowPanel.Width=480;custom.Visibility=Visibility.Visible;filter=0;
+    var saved=SlideshowSettings.ReadSelection(Manager.Root);staged=new HashSet<string>(Manager.Groups.SelectMany(g=>g).Where(e=>!e.Project&&saved.Contains(e.Path)).Select(e=>e.Path),StringComparer.OrdinalIgnoreCase);
+    renderGallery();refreshSlideshow();
+   };
+   string[] labels={"Off","Static","Live","Mixed","Custom"};
+   for(int i=0;i<SlideshowSettings.Modes.Length;i++){
+    string mode=SlideshowSettings.Modes[i];var b=CompactButton(MakeButton(labels[i]));b.Margin=new Thickness(0,0,6,6);modeButtons[mode]=b;modes.Children.Add(b);
+    b.Click+=(s,e)=>{if(mode=="selected"){showCustom();return;}hideCustom();try{var cfg=SlideshowSettings.Load(Manager.Root);cfg.Mode=mode;cfg.Save(Manager.Root);refreshSlideshow();}catch(Exception ex){summary.Text=ex.Message;}};
+   }
+   save.Click+=(s,e)=>{if(staged.Count==0)return;try{SlideshowSettings.SaveSelection(Manager.Root,staged);var cfg=SlideshowSettings.Load(Manager.Root);cfg.Mode="selected";cfg.Save(Manager.Root);hideCustom();refreshSlideshow();}catch(Exception ex){summary.Text=ex.Message;}};
+   slideshowPanel.IsVisibleChanged+=(s,e)=>{if(!slideshowPanel.IsVisible&&editing)hideCustom();};
    refreshSlideshow=delegate{
     var cfg=SlideshowSettings.Load(Manager.Root);var saved=SlideshowSettings.ReadSelection(Manager.Root);int count=Manager.Groups.SelectMany(g=>g).Count(e=>!e.Project&&saved.Contains(e.Path));
-    summary.Text=cfg.Mode=="off"?"Automatic rotation is off.":cfg.Mode=="selected"?count+" selected · every "+cfg.Minutes+" min":cfg.Mode+" · every "+cfg.Minutes+" min";
-    slideshowToggle.Content=cfg.Mode=="off"?"Slideshow":"Slideshow •";
-    foreach(var pair in modeButtons){pair.Value.Background=BrushOf(pair.Key==cfg.Mode?"#facc15":"#233449");pair.Value.Foreground=BrushOf(pair.Key==cfg.Mode?"#142031":"#eaf0f8");}
+    summary.Text=editing?"Choose wallpapers and save your Custom list.":cfg.Mode=="off"?"Automatic rotation is off.":cfg.Mode=="selected"?count+" selected · every "+cfg.Minutes+" min":cfg.Mode+" · every "+cfg.Minutes+" min";
+    slideshowToggle.Content=cfg.Mode=="off"?"Slideshow":"Slideshow •";string lit=editing?"selected":cfg.Mode;
+    foreach(var pair in modeButtons){pair.Value.Background=BrushOf(pair.Key==lit?"#facc15":"#233449");pair.Value.Foreground=BrushOf(pair.Key==lit?"#142031":"#eaf0f8");}
     foreach(var pair in intervalButtons){pair.Value.Background=BrushOf(pair.Key==cfg.Minutes?"#facc15":"#233449");pair.Value.Foreground=BrushOf(pair.Key==cfg.Minutes?"#142031":"#eaf0f8");}
    };
    slideshowPanel.Child=panel;Panel.SetZIndex(slideshowPanel,100);ui.Children.Add(slideshowPanel);refreshSlideshow();
