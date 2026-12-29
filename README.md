@@ -7,7 +7,7 @@ A lightweight Windows wallpaper manager designed for smooth, effortless desktop 
 
 [Download JoySpark Setup](https://github.com/hasanenises/joyspark/releases/download/v0.1.1/JoySpark-Setup-x64.exe) · [How to install](#quick-start) · [Features](#features)
 
-![JoySpark animated wallpaper carousel](https://raw.githubusercontent.com/hasanenises/joyspark/e9cfd6bc2f60b8eb1e8fa3bb1439c7d16918a16f/docs/carousel-demo.gif)
+![JoySpark animated wallpaper carousel](https://raw.githubusercontent.com/hasanenises/joyspark/5cb8489dc906feea30c02ed9eab526e4b536e011/docs/carousel-demo.gif)
 
 [Watch the full-quality demo (MP4)](docs/joyspark-demo.mp4) · [View a static screenshot](docs/preview.png)
 
