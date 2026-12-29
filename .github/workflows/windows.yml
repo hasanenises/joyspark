@@ -1,0 +1,15 @@
+name: Windows build and tests
+on:
+  push:
+  pull_request:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build .NET Framework application
+        shell: cmd
+        run: build.cmd
+      - name: Run safe archive tests
+        shell: cmd
+        run: test.cmd

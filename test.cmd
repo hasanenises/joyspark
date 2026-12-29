@@ -1,0 +1,10 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+if not exist dist\JoyWallpaperUI.exe call build.cmd
+if errorlevel 1 exit /b 1
+set "FX=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319"
+"%FX%\csc.exe" /nologo /target:exe /platform:x64 /out:dist\ProjectSafetyTests.exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll tests\ProjectSafetyTests.cs
+if errorlevel 1 exit /b 1
+dist\ProjectSafetyTests.exe
+endlocal
