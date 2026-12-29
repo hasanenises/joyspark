@@ -60,3 +60,7 @@ Designed to make video loops smoother without re-encoding your original files. R
 ## Compatibility
 
 Import common local image, video and supported self-contained HTML wallpaper files. Playback depends on the installed codecs and graphics hardware. Your library stays on your device.
+
+## Technologies
+
+C#, WPF, Media Foundation, Direct3D 11, WebView2.
