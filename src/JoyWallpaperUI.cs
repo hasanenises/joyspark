@@ -110,6 +110,25 @@ namespace JoyWallpaper {
    }
    File.WriteAllText(ActiveFile,entry.Path);return true;
   }
+  public static int SlideshowCount(string mode){
+   Load();var selection=SlideshowSettings.ReadSelection(Root);
+   return Groups.SelectMany(g=>g).Count(e=>SlideshowSettings.Includes(mode,e.Motion,e.Project,selection.Contains(e.Path)));
+  }
+  public static bool AutoCycle(string mode){
+   try{
+    Load();var selection=SlideshowSettings.ReadSelection(Root);string current=Selected();
+    var available=Groups.SelectMany(g=>g).Where(e=>SlideshowSettings.Includes(mode,e.Motion,e.Project,selection.Contains(e.Path))).Where(e=>{try{CheckedPath(e,false);return File.Exists(e.Path);}catch{return false;}}).ToList();
+    var next=SlideshowSettings.Pick(available,e=>e.Path,current,new Random());
+    if(next==null){Log("Slideshow skipped: no other matching wallpaper.");return true;}
+    if(!File.Exists(OriginalFile)){string original=Native.CurrentWallpaper();if(!String.IsNullOrWhiteSpace(original)&&File.Exists(original))File.WriteAllText(OriginalFile,original);}
+    string error;
+    if(Apply(next,out error)){Log("Slideshow applied "+next.Name);return true;}
+    Log("Slideshow skipped "+next.Name+": "+error);
+    var previous=Groups[1].FirstOrDefault(e=>SlideshowSettings.SameFile(e.Path,current));
+    if(previous!=null&&Players().Length==0&&SlideshowSettings.SameFile(Selected(),current)){string restoreError;if(!Apply(previous,out restoreError))Log("Slideshow could not resume previous live wallpaper: "+restoreError);}
+    return false;
+   }catch(Exception e){Log("Slideshow: "+e.Message);return false;}
+  }
   public static void Restore(){if(!StopMotor()){MessageBox.Show("Could not stop the live wallpaper player.","JoySpark");return;}
    try{var original=File.ReadAllText(OriginalFile).Trim();if(Native.SetWallpaper(original)){File.WriteAllText(ActiveFile,original);Log("Original restored");}else MessageBox.Show("The previous wallpaper file was not found.","JoySpark");}catch(Exception e){MessageBox.Show(e.Message,"JoySpark");}
   }
@@ -462,7 +481,7 @@ namespace JoyWallpaper {
    var notice=MenuText("",12,"#a8bcd0");notice.TextWrapping=TextWrapping.Wrap;notice.Margin=new Thickness(0,0,0,12);foot.Children.Add(notice);
    var actions=new Grid();actions.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});actions.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});foot.Children.Add(actions);
    var left=new StackPanel{Orientation=Orientation.Horizontal};actions.Children.Add(left);var selectAll=StyledButton("Select visible","#202e40","#d6e0ec","#34465b",true);left.Children.Add(selectAll);var count=MenuText("0 selected",12,"#9eafc3",true);count.VerticalAlignment=VerticalAlignment.Center;count.Margin=new Thickness(12,0,0,0);left.Children.Add(count);
-   var right=new StackPanel{Orientation=Orientation.Horizontal};Grid.SetColumn(right,1);actions.Children.Add(right);var action=StyledButton("Archive","#facc15","#172233","#facc15",true);right.Children.Add(action);var delete=StyledButton("Delete permanently","#361f2a","#ffacb6","#74424f",true);delete.Margin=new Thickness(8,0,0,0);right.Children.Add(delete);
+   var right=new StackPanel{Orientation=Orientation.Horizontal};Grid.SetColumn(right,1);actions.Children.Add(right);var action=StyledButton("Archive","#facc15","#172233","#facc15",true);right.Children.Add(action);var slideshowButton=StyledButton("Slideshow","#283d52","#d6e0ec","#526781",true);slideshowButton.ToolTip="Use selected static and local live wallpapers in slideshow";slideshowButton.Margin=new Thickness(8,0,0,0);right.Children.Add(slideshowButton);var delete=StyledButton("Delete permanently","#361f2a","#ffacb6","#74424f",true);delete.Margin=new Thickness(8,0,0,0);right.Children.Add(delete);
    var list=new WrapPanel{Orientation=Orientation.Horizontal};var scroll=new ScrollViewer{Content=list,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};panel.Children.Add(scroll);
    bool inArchive=archived;int kind=0;var selectedPaths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var rows=new List<Entry>();var visible=new List<Entry>();bool rendering=false;
    var imageCache=new Dictionary<string,BitmapSource>(StringComparer.OrdinalIgnoreCase);
@@ -480,7 +499,7 @@ namespace JoyWallpaper {
    double tileWidth=Math.Floor((dlg.Width-48-32-28)/3.0);double tileHeight=Math.Round(tileWidth*9/16.0);
    var tileTemplate=new ControlTemplate(typeof(System.Windows.Controls.Primitives.ToggleButton));var tileHost=new FrameworkElementFactory(typeof(ContentPresenter));tileHost.SetValue(ContentPresenter.ContentSourceProperty,"Content");tileHost.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Stretch);tileHost.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Stretch);tileTemplate.VisualTree=tileHost;
 
-   Action update=delegate{count.Text=selectedPaths.Count+" selected";action.IsEnabled=delete.IsEnabled=selectedPaths.Count>0;selectAll.IsEnabled=visible.Count>0;selectAll.Content=visible.Count>0&&visible.All(v=>selectedPaths.Contains(v.Path))?"Clear selection":"Select visible";};
+   Action update=delegate{count.Text=selectedPaths.Count+" selected";action.IsEnabled=delete.IsEnabled=selectedPaths.Count>0;slideshowButton.Visibility=inArchive?Visibility.Collapsed:Visibility.Visible;slideshowButton.IsEnabled=!inArchive&&rows.Any(x=>!x.Project&&selectedPaths.Contains(x.Path));selectAll.IsEnabled=visible.Count>0;selectAll.Content=visible.Count>0&&visible.All(v=>selectedPaths.Contains(v.Path))?"Clear selection":"Select visible";};
    Action render=delegate{
     rendering=true;try{
      library.Background=BrushOf(inArchive?"#202e40":"#facc15");library.Foreground=BrushOf(inArchive?"#eaf0f8":"#142031");library.BorderBrush=BrushOf(inArchive?"#34465b":"#facc15");
@@ -529,6 +548,11 @@ namespace JoyWallpaper {
     int done=0;string err=null;foreach(var ent in chosen){string problem;bool ok=permanent?(inArchive?Manager.DeleteCopy(ent,true,out problem):Manager.DeleteEntryConfirmed(ent,out problem)):(inArchive?Manager.RestoreOne(ent,out problem):Manager.RemoveEntryConfirmed(ent,out problem));if(ok)done++;else err=problem;}
     status.Text=done+" copy/copies "+(permanent?"permanently deleted.":inArchive?"restored.":"archived.")+(err==null?"":" "+err);selectedPaths.Clear();Manager.Load();render();notice.Text=status.Text;notice.Foreground=BrushOf(err==null?"#9ce3c7":"#ffacb6");
    };
+   slideshowButton.Click+=(s,e)=>{
+    var chosen=rows.Where(x=>!inArchive&&!x.Project&&selectedPaths.Contains(x.Path)).Select(x=>x.Path).ToList();if(chosen.Count==0)return;
+    try{SlideshowSettings.SaveSelection(Manager.Root,chosen);var cfg=SlideshowSettings.Load(Manager.Root);cfg.Mode="selected";cfg.Save(Manager.Root);notice.Text="Slideshow uses "+chosen.Count+" selected wallpaper(s), every "+cfg.Minutes+" min. Change the interval from the JoySpark tray menu.";notice.Foreground=BrushOf("#9ce3c7");}
+    catch(Exception ex){notice.Text="Could not save slideshow: "+ex.Message;notice.Foreground=BrushOf("#ffacb6");}
+   };
    action.Click+=(s,e)=>perform(false);delete.Click+=(s,e)=>perform(true);
    dlg.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){e.Handled=true;closeAnimated();}};
    header.MouseLeftButtonDown+=(s,e)=>{if(e.Source==header||e.Source is TextBlock)try{dlg.DragMove();}catch{}};
@@ -560,6 +584,8 @@ namespace JoyWallpaper {
    try{
     if(args.Contains("--self-test")){Manager.Load();int loaded=0;foreach(var e in Manager.Groups[0]){if(Manager.LoadImage(e.Path,320).PixelWidth>0)loaded++;}int vids=Manager.Groups[1].Count;File.WriteAllText(Path.Combine(Manager.Root,"self-test.txt"),"images="+loaded+" motion="+vids+"\n"+(loaded==Manager.Groups[0].Count?"PASS - current collection decoded":"FAIL"));return;}
     if(args.Contains("--resume-selected")){Manager.ResumeSelected();return;}
+    if(args.Length>=2&&args[0]=="--auto-cycle"){Environment.ExitCode=Manager.AutoCycle(args[1])?0:2;return;}
+    if(args.Contains("--slideshow-check")){Environment.ExitCode=Manager.SlideshowCount("static")>0&&Manager.SlideshowCount("live")>0?0:1;return;}
     if(args.Contains("--restore")){Manager.Restore();return;}
     if(args.Contains("--stop-motion")){Manager.StopMotor();return;}
     if(args.Contains("--selector")){
