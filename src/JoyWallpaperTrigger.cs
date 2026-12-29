@@ -33,11 +33,11 @@ class JoyWallpaperTrigger:ApplicationContext {
  void CloseOwnWindow(){if(child==null||child.HasExited)return;uint pid=(uint)child.Id;EnumWindows(delegate(IntPtr h,IntPtr l){uint p;GetWindowThreadProcessId(h,out p);if(p==pid&&IsWindowVisible(h)){var b=new StringBuilder(256);GetWindowText(h,b,256);if((b.ToString().StartsWith("JoySpark",StringComparison.Ordinal)||b.ToString().StartsWith("Joy Duvar",StringComparison.Ordinal)))PostMessage(h,WM_CLOSE,IntPtr.Zero,IntPtr.Zero);}return true;},IntPtr.Zero);}
  ToolStripMenuItem CreateSlideshowMenu(){
   slideshowMenu=new ToolStripMenuItem("Slideshow");
-  string[] labels={"Off","Static","Live","Mixed","Selected wallpapers"};
+  string[] labels={"Off","Static","Live","Mixed","Custom wallpapers"};
   for(int i=0;i<SlideshowSettings.Modes.Length;i++){string mode=SlideshowSettings.Modes[i];var item=new ToolStripMenuItem(labels[i]);item.Tag=mode;item.Click+=(s,e)=>SetMode(mode);slideshowMenu.DropDownItems.Add(item);}
   slideshowMenu.DropDownItems.Add(new ToolStripSeparator());intervalMenu=new ToolStripMenuItem("Change every");
   foreach(int n in SlideshowSettings.Intervals){int minutes=n;var item=new ToolStripMenuItem(n+" min");item.Tag=n;item.Click+=(s,e)=>SetInterval(minutes);intervalMenu.DropDownItems.Add(item);}
-  slideshowMenu.DropDownItems.Add(intervalMenu);changeNow=new ToolStripMenuItem("Change now");changeNow.Click+=(s,e)=>{if(slideshow.Mode=="selected"&&SlideshowSettings.ReadSelection(root).Count==0){Balloon("Select wallpapers in Manage → Slideshow first.");return;}due=DateTime.UtcNow;Tick();};slideshowMenu.DropDownItems.Add(changeNow);return slideshowMenu;
+  slideshowMenu.DropDownItems.Add(intervalMenu);changeNow=new ToolStripMenuItem("Change now");changeNow.Click+=(s,e)=>{if(slideshow.Mode=="selected"&&SlideshowSettings.ReadSelection(root).Count==0){Balloon("Choose and save wallpapers in Slideshow → Custom first.");return;}due=DateTime.UtcNow;Tick();};slideshowMenu.DropDownItems.Add(changeNow);return slideshowMenu;
  }
  void Balloon(string text){try{tray.ShowBalloonTip(2200,"JoySpark",text,ToolTipIcon.Info);}catch{}}
  bool Busy(){return (child!=null&&!child.HasExited)||(background!=null&&!background.HasExited);}
@@ -50,7 +50,7 @@ class JoyWallpaperTrigger:ApplicationContext {
  }
  void UpdateTimer(){if(autoTimer==null)return;autoTimer.Enabled=slideshow.Mode!="off"||child!=null||background!=null||pendingOpen||pendingRestore||exitPending;}
  void SaveSchedule(){try{slideshow.Save(root);}catch(Exception e){Log("Slideshow settings: "+e.Message);Balloon("Could not save slideshow settings.");}RefreshSlideshowMenu();ResetDue();UpdateTimer();}
- void SetMode(string mode){if(mode=="selected"&&SlideshowSettings.ReadSelection(root).Count==0){Balloon("Select wallpapers in Manage → Slideshow first.");return;}slideshow.Mode=mode;SaveSchedule();}
+ void SetMode(string mode){if(mode=="selected"&&SlideshowSettings.ReadSelection(root).Count==0){Balloon("Choose and save wallpapers in Slideshow → Custom first.");return;}slideshow.Mode=mode;SaveSchedule();}
  void SetInterval(int minutes){slideshow.Minutes=minutes;SaveSchedule();}
  void StartBackground(string command){if(Busy())return;if(background!=null){background.Dispose();background=null;}background=Run(command);UpdateTimer();}
  void OpenSelector(){
@@ -61,7 +61,7 @@ class JoyWallpaperTrigger:ApplicationContext {
   if(background!=null&&background.HasExited){try{if(background.ExitCode!=0)Log("Background action exit "+background.ExitCode);}catch{}background.Dispose();background=null;ResetDue();}
   if(!Busy()){
    if(exitPending){ExitThread();return;}
-   if(pendingRestore){pendingRestore=false;StartBackground("--restore");return;}
+   if(pendingRestore){pendingRestore=false;slideshow.Mode="off";SaveSchedule();StartBackground("--restore");return;}
    if(pendingOpen){pendingOpen=false;OpenSelector();return;}
    if(SlideshowSettings.IsDue(slideshow.Mode,DateTime.UtcNow,due,false)){ResetDue();StartBackground("--auto-cycle "+slideshow.Mode);}
   }
