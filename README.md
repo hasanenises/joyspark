@@ -16,7 +16,7 @@ A lightweight Windows wallpaper manager designed for smooth, effortless desktop 
 ## Quick start
 
 1. Download [JoySpark-Setup-x64.exe](https://github.com/hasanenises/joyspark/releases/latest/download/JoySpark-Setup-x64.exe).
-2. Double-click the setup file and select **Install**.
+2. Double-click the setup file and select **Install** or **Update** if JoySpark is already installed. Exit the running app from its tray icon before updating; your wallpaper library and settings are preserved.
 3. Open JoySpark from your desktop or press **Alt + W**.
 
 No command prompt, administrator rights, account or subscription required. Choose whether JoySpark should start automatically when you sign in. To change your keyboard shortcut, right-click the JoySpark tray icon and choose **Keyboard shortcut**.
@@ -36,11 +36,15 @@ JoySpark includes five static and three silent live wallpapers. Add your own usi
 | Esc | Close without changes |
 | + Add | Import wallpapers |
 | Manage | Library and archive |
+| Slideshow | Automatic wallpaper rotation |
 
 ## Features
 
 ### Animated carousel
 Browse static and live wallpapers in a fluid, keyboard-friendly carousel.
+
+### Automatic slideshow
+Let JoySpark rotate your wallpapers every 1, 5, 10, 15, 30 or 60 minutes. Choose Static, Live, Mixed or Custom. Scroll through your own wallpapers in Custom, select the ones you want, and save. Turn the slideshow off any time.
 
 ### Library & archive
 Import your own files, search and filter the collection, select multiple items, archive, restore, or delete application copies. External originals are not removed.
