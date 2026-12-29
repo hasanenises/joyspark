@@ -256,7 +256,7 @@ namespace JoyWallpaper {
   }catch(Exception e){error=e.Message;return false;}}
  }
  class Selector:Window {
-  Canvas field;TextBlock caption,indicator,status;Button category,add,manage,slideshowToggle;Border slideshowPanel; Action refreshSlideshow;Grid ui;double W,H;int group,selected;int[] last={0,0};bool closing,importing;Entry playing;IDisposable media;Action closed;
+  Canvas field;TextBlock caption,indicator,status;Button category,add,manage,slideshowToggle;Border slideshowPanel; Action refreshSlideshow,previewShowCustom,previewSelectSamples;Grid ui;double W,H;int group,selected;int[] last={0,0};bool closing,importing;Entry playing;IDisposable media;Action closed;
   Brush BrushOf(string s){return (Brush)new BrushConverter().ConvertFromString(s);}
   public Selector(Action end){closed=end;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;Topmost=true;AllowsTransparency=true;Background=Brushes.Transparent;Title="JoySpark";
    Rect r=SystemParameters.WorkArea;Left=r.Left;Top=r.Top;Width=r.Width;Height=r.Height;W=r.Width;H=r.Height;overviewClip=new RectangleGeometry(new Rect(0,0,W,H),16,16);overviewClip.Freeze();fullClip=new RectangleGeometry(new Rect(0,0,W,H));fullClip.Freeze();
@@ -357,7 +357,24 @@ namespace JoyWallpaper {
     foreach(var pair in modeButtons){pair.Value.Background=BrushOf(pair.Key==lit?"#facc15":"#233449");pair.Value.Foreground=BrushOf(pair.Key==lit?"#142031":"#eaf0f8");}
     foreach(var pair in intervalButtons){pair.Value.Background=BrushOf(pair.Key==cfg.Minutes?"#facc15":"#233449");pair.Value.Foreground=BrushOf(pair.Key==cfg.Minutes?"#142031":"#eaf0f8");}
    };
+   previewShowCustom=showCustom;previewSelectSamples=delegate{var tiles=board.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().ToList();if(tiles.Count>0)tiles[0].IsChecked=true;if(tiles.Count>1)tiles[tiles.Count-1].IsChecked=true;};
    slideshowPanel.Child=panel;Panel.SetZIndex(slideshowPanel,100);ui.Children.Add(slideshowPanel);refreshSlideshow();
+  }
+  public void SaveSlideshowPreviewImages(string directory){
+   Directory.CreateDirectory(directory);slideshowPanel.Visibility=Visibility.Visible;
+   renderSlideshowImage(Path.Combine(directory,"01-Slideshow.png"));
+   previewShowCustom();previewSelectSamples();renderSlideshowImage(Path.Combine(directory,"02-Custom.png"));
+  }
+  void renderSlideshowImage(string path){
+   int width=Math.Max(800,(int)W),height=Math.Max(600,(int)H);ui.Measure(new Size(width,height));ui.Arrange(new Rect(0,0,width,height));ui.UpdateLayout();
+   var layer=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);layer.Render(ui);
+   var drawing=new DrawingVisual();using(var dc=drawing.RenderOpen()){
+    dc.DrawRectangle(BrushOf("#13233b"),null,new Rect(0,0,width,height));
+    if(Manager.Groups[0].Count>0){try{var bg=Manager.LoadImage(Manager.Groups[0][0].Path,width);dc.DrawImage(bg,new Rect(0,0,width,height));}catch{}}
+    dc.DrawImage(layer,new Rect(0,0,width,height));
+   }
+   var full=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);full.Render(drawing);
+   var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(full));using(var f=File.Create(path))encoder.Save(f);
   }
   Button CompactButton(Button b){b.MinHeight=32;b.Height=32;b.FontSize=12;b.Padding=new Thickness(10,4,10,4);return b;}
   Button MakeButton(string t){return StyledButton(t,"#233449","#eaf0f8","#40556f",false);}
@@ -666,6 +683,7 @@ namespace JoyWallpaper {
     if(args.Contains("--resume-selected")){Manager.ResumeSelected();return;}
     if(args.Length>=2&&args[0]=="--auto-cycle"){Environment.ExitCode=Manager.AutoCycle(args[1])?0:2;return;}
     if(args.Contains("--slideshow-check")){Environment.ExitCode=Manager.SlideshowCount("static")>0&&Manager.SlideshowCount("live")>0?0:1;return;}
+    if(args.Length>=2&&args[0]=="--slideshow-preview-images"){try{app=new System.Windows.Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};var demo=new Selector(()=>{});demo.SaveSlideshowPreviewImages(args[1]);Environment.ExitCode=0;}catch(Exception e){Manager.Log("Preview capture: "+e.ToString());Environment.ExitCode=1;}return;}
     if(args.Contains("--restore")){Manager.Restore();return;}
     if(args.Contains("--stop-motion")){Manager.StopMotor();return;}
     if(args.Contains("--selector")){
