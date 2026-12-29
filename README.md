@@ -3,7 +3,7 @@
 # ⚡ JoySpark — Live Wallpaper Manager
 **Your desktop, one shortcut away.**
 
-A lightweight, independent Windows wallpaper selector for static and live backgrounds.
+A lightweight Windows wallpaper manager designed for smooth, effortless desktop customization.
 
 [Download for Windows](https://github.com/hasanenises/joyspark/releases/latest) · [How to install](#quick-start) · [Features](#features)
 
@@ -21,7 +21,7 @@ A lightweight, independent Windows wallpaper selector for static and live backgr
 
 That's it. No administrator rights, account, subscription, or Lively installation needed. Five static and three silent live sample wallpapers are included. You can add your own files using **+ Add**.
 
-> Windows 10 x64 and .NET Framework 4.8 are required. Microsoft Edge WebView2 Runtime is needed for supported web/GIF wallpapers. Windows 11 and other graphics hardware have not yet been fully tested. If JoySpark is already installed, do not overwrite its library; back up your existing installation before updating.
+> Windows 10 x64 and .NET Framework 4.8 are required. Microsoft Edge WebView2 Runtime is needed for supported web/GIF wallpapers. Windows 11 compatibility is not yet confirmed. If JoySpark is already installed, do not overwrite its library; back up your existing installation before updating.
 
 ## Controls
 
@@ -38,7 +38,7 @@ That's it. No administrator rights, account, subscription, or Lively installatio
 ## Features
 
 ### Animated carousel
-Browse large wallpaper cards using the keyboard. Video cards retain their poster until an actual decoded frame is ready, rather than displaying an empty black surface.
+Browse static and live wallpapers in a fluid, keyboard-friendly carousel.
 
 ### Library & archive
 Import your own files, search and filter the collection, select multiple items, archive, restore, or delete application copies. External originals are not removed.
@@ -50,10 +50,10 @@ Import your own files, search and filter the collection, select multiple items, 
 ![JoySpark archive](docs/archive.png)
 
 ### Hardware-accelerated live wallpapers
-JoySpark uses native Windows Media Foundation and Direct3D 11 with display-sized GPU output, a texture ring, and direct GPU rendering when compatible. Static selection stops the live player. The selected live wallpaper continues behind open apps.
+Enjoy live wallpapers behind your apps with hardware acceleration where available. Switching to a static wallpaper stops the live player to save resources.
 
 ### Smart Loop
-Automatically measures the first and last frames. A naturally continuous source is left alone; a discontinuous source gets an adaptive overlap. Original files are not re-encoded. A completely different start/end scene cannot be guaranteed invisible.
+Designed to make video loops smoother without re-encoding your original files. Results depend on the source video.
 
 ## Compatibility
 
@@ -69,9 +69,5 @@ The application works locally and does not upload your media. Only demonstration
 4. Run **install.cmd** to install the built application for the current user.
 
 The installer stores files in **%LOCALAPPDATA%\\JoyWallpaperSelector**. For automatic start, create a shortcut to **JoyWallpaperTrigger.exe** in **shell:startup**.
-
-## Development status
-
-Initial release candidate, tested on a Windows 10 laptop with Intel HD Graphics 620. The clean distribution passed its five static / three motion sample self-test. All 14 local live cards passed poster / first-frame tests during development. Real-world FPS and CPU load depend on the hardware, decoder, source and other running apps. Broader compatibility testing remains a goal.
 
 Built with C#, WPF, Media Foundation, Direct3D 11 and WebView2.
