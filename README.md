@@ -5,7 +5,7 @@
 
 A lightweight Windows wallpaper manager designed for smooth, effortless desktop customization.
 
-[Download for Windows](https://github.com/hasanenises/joyspark/releases/latest) · [How to install](#quick-start) · [Features](#features)
+[Download JoySpark Setup](https://github.com/hasanenises/joyspark/releases/download/v0.1.1/JoySpark-Setup-x64.exe) · [How to install](#quick-start) · [Features](#features)
 
 ![JoySpark animated wallpaper carousel](https://raw.githubusercontent.com/hasanenises/joyspark/e9cfd6bc2f60b8eb1e8fa3bb1439c7d16918a16f/docs/carousel-demo.gif)
 
@@ -15,19 +15,21 @@ A lightweight Windows wallpaper manager designed for smooth, effortless desktop 
 
 ## Quick start
 
-1. Open [Releases](https://github.com/hasanenises/joyspark/releases/latest) and download **JoySpark-v0.1.0-Windows-x64.zip**.
-2. Extract the ZIP, then double-click **install.cmd**.
-3. Press **Ctrl + Alt + W** and choose a wallpaper.
+1. Download [JoySpark-Setup-x64.exe](https://github.com/hasanenises/joyspark/releases/download/v0.1.1/JoySpark-Setup-x64.exe).
+2. Double-click the setup file and select **Install**.
+3. Open JoySpark from your desktop or press **Alt + W**.
 
-That's it. No administrator rights, account, subscription, or Lively installation needed. Five static and three silent live sample wallpapers are included. You can add your own files using **+ Add**.
+No command prompt, administrator rights, account or subscription required. Choose whether JoySpark should start automatically when you sign in. To change your keyboard shortcut, right-click the JoySpark tray icon and choose **Keyboard shortcut**.
 
-> Windows 10 x64 and .NET Framework 4.8 are required. Microsoft Edge WebView2 Runtime is needed for supported web/GIF wallpapers. Windows 11 compatibility is not yet confirmed. If JoySpark is already installed, do not overwrite its library; back up your existing installation before updating.
+JoySpark includes five static and three silent live wallpapers. Add your own using **+ Add**.
+
+> Requires Windows x64 and .NET Framework 4.8. Supported web/GIF wallpapers require Microsoft Edge WebView2 Runtime. Compatibility can vary by Windows version and graphics hardware.
 
 ## Controls
 
 | Key / button | Action |
 | --- | --- |
-| Ctrl + Alt + W | Open the selector |
+| Alt + W | Open the selector (default; customizable) |
 | ← / → | Browse wallpapers |
 | ↑ / ↓ | Switch Live / Static |
 | Enter | Apply |
@@ -57,9 +59,7 @@ Designed to make video loops smoother without re-encoding your original files. R
 
 ## Compatibility
 
-Common local image/video formats and supported self-contained HTML wallpaper ZIPs can be imported. **Import support does not guarantee decoding support** on every machine. Web/GIF playback may use WebView2; unsupported previews retain their poster. New videos may initially use the buffered renderer while Smart Loop analyzes them. Compatible analyzed videos can use direct GPU drawing; the buffered renderer is retained as a safe fallback.
-
-The application works locally and does not upload your media. Only demonstration assets and app-only screenshots are included in this repository; no personal wallpaper library or desktop files.
+Import common local image, video and supported self-contained HTML wallpaper files. Playback depends on the installed codecs and graphics hardware. Your library stays on your device.
 
 ## Build from source
 
@@ -68,6 +68,6 @@ The application works locally and does not upload your media. Only demonstration
 3. Run **test.cmd** for the archive safety regression.
 4. Run **install.cmd** to install the built application for the current user.
 
-The installer stores files in **%LOCALAPPDATA%\\JoyWallpaperSelector**. For automatic start, create a shortcut to **JoyWallpaperTrigger.exe** in **shell:startup**.
+The graphical installer stores files in **%LOCALAPPDATA%\\JoyWallpaperSelector** and offers optional automatic startup.
 
 Built with C#, WPF, Media Foundation, Direct3D 11 and WebView2.
