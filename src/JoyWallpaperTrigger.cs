@@ -6,16 +6,17 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Text;
 class JoyWallpaperTrigger:ApplicationContext {
- const int WM_HOTKEY=0x312, WM_CLOSE=0x10, ID=4201;
+ const int WM_HOTKEY=0x312, WM_CLOSE=0x10, WM_OPEN=0x8001, ID=4201;
  [DllImport("user32.dll",SetLastError=true)]static extern bool RegisterHotKey(IntPtr h,int id,uint mod,uint key);
  [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr h,int id);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string cls,string title);
  [DllImport("user32.dll")]static extern bool PostMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
  delegate bool EnumProc(IntPtr h,IntPtr l);
  [DllImport("user32.dll")]static extern bool EnumWindows(EnumProc e,IntPtr l);
  [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
  [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetWindowText(IntPtr h,StringBuilder b,int n);
- class Host:NativeWindow {Action toggle;public Host(Action a){toggle=a;CreateHandle(new CreateParams{Caption="JoyWallpaperHotkey",Parent=new IntPtr(-3)});}protected override void WndProc(ref Message m){if(m.Msg==WM_HOTKEY&&m.WParam.ToInt32()==ID){toggle();return;}base.WndProc(ref m);}}
+ class Host:NativeWindow {Action toggle;public Host(Action a){toggle=a;CreateHandle(new CreateParams{Caption="JoyWallpaperHotkey",Parent=new IntPtr(-3)});}protected override void WndProc(ref Message m){if(m.Msg==WM_OPEN||(m.Msg==WM_HOTKEY&&m.WParam.ToInt32()==ID)){toggle();return;}base.WndProc(ref m);}}
  string root=AppDomain.CurrentDomain.BaseDirectory;Host host;NotifyIcon tray;Process child;System.Windows.Forms.Timer bootTimer;
  void Log(string text){try{File.AppendAllText(Path.Combine(root,"trigger.log"),DateTime.Now.ToString("s")+" "+text+Environment.NewLine);}catch{}}
  const uint ALT_W=0x0001, CTRL_ALT_W=0x0003, ALT_SHIFT_W=0x0005, NO_REPEAT=0x4000;
@@ -32,5 +33,5 @@ class JoyWallpaperTrigger:ApplicationContext {
  void CloseOwnWindow(){if(child==null||child.HasExited)return;uint pid=(uint)child.Id;EnumWindows(delegate(IntPtr h,IntPtr l){uint p;GetWindowThreadProcessId(h,out p);if(p==pid&&IsWindowVisible(h)){var b=new StringBuilder(256);GetWindowText(h,b,256);if((b.ToString().StartsWith("JoySpark",StringComparison.Ordinal)||b.ToString().StartsWith("Joy Duvar",StringComparison.Ordinal)))PostMessage(h,WM_CLOSE,IntPtr.Zero,IntPtr.Zero);}return true;},IntPtr.Zero);}
  void Toggle(){if(bootTimer!=null)bootTimer.Stop();if(child!=null&&!child.HasExited){CloseOwnWindow();return;}if(child!=null)child.Dispose();child=Run("--selector");if(child!=null)Log("Open PID "+child.Id);}
  protected override void ExitThreadCore(){if(bootTimer!=null){bootTimer.Stop();bootTimer.Dispose();}CloseOwnWindow();if(File.Exists(Path.Combine(root,"live-owned.txt")))Run("--stop-motion");UnregisterHotKey(host.Handle,ID);host.DestroyHandle();tray.Visible=false;tray.Dispose();Log("Stopped");base.ExitThreadCore();}
- [STAThread] static void Main(){bool first;using(var mutex=new Mutex(true,"Local\\JoyWallpaperTriggerV1",out first)){if(!first)return;Application.EnableVisualStyles();Application.Run(new JoyWallpaperTrigger());}}
+ [STAThread] static void Main(string[] args){bool open=Array.IndexOf(args,"--open")>=0;bool first;using(var mutex=new Mutex(true,"Local\\JoyWallpaperTriggerV1",out first)){if(!first){if(open){IntPtr h=FindWindowEx(new IntPtr(-3),IntPtr.Zero,null,"JoyWallpaperHotkey");if(h!=IntPtr.Zero)PostMessage(h,WM_OPEN,IntPtr.Zero,IntPtr.Zero);}return;}Application.EnableVisualStyles();var app=new JoyWallpaperTrigger();if(open)app.Toggle();Application.Run(app);}}
 }
