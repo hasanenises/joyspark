@@ -83,9 +83,9 @@ internal static class JoySparkSetup {
             string stage=Path.Combine(root,"stage"), dest=Path.Combine(root,"target");
             Extract(stage); Install(stage,dest);
             foreach(string p in Required) if(!File.Exists(Path.Combine(dest,p))) return 2;
-            string marker=Path.Combine(dest,"user-settings.txt"); File.WriteAllText(marker,"preserve");
+            string marker=Path.Combine(dest,"user-settings.txt"); File.WriteAllText(marker,"preserve"); File.WriteAllText(Path.Combine(dest,"slideshow.txt"),"selected\n15"); File.WriteAllText(Path.Combine(dest,"slideshow-selection.txt"),"personal-wallpaper");
             Extract(stage); Install(stage,dest);
-            if(File.ReadAllText(marker)!="preserve") return 3;
+            if(File.ReadAllText(marker)!="preserve" || File.ReadAllText(Path.Combine(dest,"slideshow.txt"))!="selected\n15" || File.ReadAllText(Path.Combine(dest,"slideshow-selection.txt"))!="personal-wallpaper") return 3;
             string shortcut=Path.Combine(root,"JoySpark.lnk"); Shortcut(shortcut,Path.Combine(dest,Required[0]),"--open");
             if(!File.Exists(shortcut)) return 4;
             return 0;
@@ -96,12 +96,12 @@ internal static class JoySparkSetup {
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
         string dest=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"JoyWallpaperSelector");
         using(Form form=new Form()) {
-            form.Text="JoySpark Setup"; form.ClientSize=new Size(420,250); form.FormBorderStyle=FormBorderStyle.FixedDialog;
+            form.Text="JoySpark 0.2.0 Setup"; form.ClientSize=new Size(420,250); form.FormBorderStyle=FormBorderStyle.FixedDialog;
             form.MaximizeBox=false;form.MinimizeBox=false;form.StartPosition=FormStartPosition.CenterScreen;
             form.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             bool upgrade=Directory.Exists(dest);
-            var title=new Label{Text="JoySpark",Font=new Font("Segoe UI",25,FontStyle.Bold),AutoSize=true,Location=new Point(25,20)};
-            var sub=new Label{Text=upgrade?"Update JoySpark without changing your wallpaper library.":"Live Wallpaper Manager — your desktop, one shortcut away.",AutoSize=false,Size=new Size(365,42),Location=new Point(27,69),Font=new Font("Segoe UI",10)};
+            var title=new Label{Text="JoySpark 0.2.0",Font=new Font("Segoe UI",25,FontStyle.Bold),AutoSize=true,Location=new Point(25,20)};
+            var sub=new Label{Text=upgrade?"Update your existing JoySpark without changing your wallpaper library or settings.":"Live Wallpaper Manager — your desktop, one shortcut away.",AutoSize=false,Size=new Size(365,42),Location=new Point(27,69),Font=new Font("Segoe UI",10)};
             var start=new CheckBox{Text="Start JoySpark when I sign in",AutoSize=true,Location=new Point(28,125)};
             string startup=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),"JoySpark.lnk");
             start.Checked=File.Exists(startup);
@@ -114,6 +114,7 @@ internal static class JoySparkSetup {
                 install.Enabled=false;form.UseWaitCursor=true;
                 try {
                     Extract(stage);Install(stage,dest);
+                    File.WriteAllText(Path.Combine(dest,"version.txt"),"0.2.0");
                     string target=Path.Combine(dest,Required[0]);
                     Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"JoySpark.lnk"),target,"--open");
                     if(desktop.Checked) Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"JoySpark.lnk"),target,"--open");

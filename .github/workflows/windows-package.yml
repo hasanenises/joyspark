@@ -17,11 +17,14 @@ jobs:
       - name: Build app
         shell: cmd
         run: build.cmd
+      - name: Verify application
+        shell: cmd
+        run: call test.cmd
       - name: Bundle setup
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Compress-Archive -Path dist/* -DestinationPath payload.zip
+          Compress-Archive -Path dist\JoyWallpaperTrigger.exe,dist\JoyWallpaperUI.exe,dist\Static,dist\Motion,dist\Thumbs,dist\Independent -DestinationPath payload.zip
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\JoySpark.ico /out:JoySpark-Setup-x64.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /resource:payload.zip,JoySpark.Payload src\JoySparkSetup.cs
           if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed" }
@@ -38,7 +41,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view v0.1.2 --repo "${{ github.repository }}"
-          if ($LASTEXITCODE -eq 0) { throw 'Version v0.1.2 already exists; preserve the published release.' }
-          gh release create v0.1.2 JoySpark-Setup-x64.exe --target "${{ github.sha }}" --title "JoySpark v0.1.2" --notes "A simple graphical Windows installer, a desktop shortcut, and an adjustable keyboard shortcut. Download JoySpark-Setup-x64.exe and open it to install. Alt+W opens the wallpaper selector by default; change it using the tray icon. No command prompt required. Windows x64 with .NET Framework 4.8 required." --repo "${{ github.repository }}"
+          gh release view v0.2.0 --repo "${{ github.repository }}"
+          if ($LASTEXITCODE -eq 0) { throw 'Version v0.2.0 already exists; preserve the published release.' }
+          gh release create v0.2.0 JoySpark-Setup-x64.exe --target "${{ github.sha }}" --title "JoySpark v0.2.0" --notes "Automatic wallpaper slideshow: choose Static, Live, Mixed or Custom, then set the rotation interval. Custom saves the wallpapers you select. Download JoySpark-Setup-x64.exe and choose Install or Update. Updating keeps your wallpaper library and settings. Alt+W opens JoySpark. No command prompt required." --repo "${{ github.repository }}"
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
