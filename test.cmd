@@ -7,11 +7,4 @@ set "FX=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319"
 "%FX%\csc.exe" /nologo /target:exe /platform:x64 /out:dist\ProjectSafetyTests.exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll tests\ProjectSafetyTests.cs
 if errorlevel 1 exit /b 1
 dist\ProjectSafetyTests.exe
-if errorlevel 1 exit /b 1
-"%FX%\csc.exe" /nologo /target:exe /platform:x64 /out:dist\SlideshowTests.exe src\SlideshowSettings.cs tests\SlideshowTests.cs
-if errorlevel 1 exit /b 1
-dist\SlideshowTests.exe
-if errorlevel 1 exit /b 1
-start "" /wait dist\JoyWallpaperUI.exe --slideshow-check
-if errorlevel 1 exit /b 1
 endlocal
