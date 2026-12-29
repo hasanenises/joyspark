@@ -1,0 +1,46 @@
+name: JoySpark Windows package
+on:
+  push:
+    paths:
+      - '.github/workflows/windows-package.yml'
+      - 'src/JoySparkSetup.cs'
+      - 'src/JoyWallpaperTrigger.cs'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: joyspark-windows-package
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build app
+        shell: cmd
+        run: build.cmd
+      - name: Bundle setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Compress-Archive -Path dist/* -DestinationPath payload.zip
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\JoySpark.ico /out:JoySpark-Setup-x64.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /resource:payload.zip,JoySpark.Payload src\JoySparkSetup.cs
+          if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed" }
+          $p = Start-Process -FilePath (Join-Path $PWD 'JoySpark-Setup-x64.exe') -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup validation failed: $($p.ExitCode)" }
+          Get-FileHash JoySpark-Setup-x64.exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JoySpark-Windows-Setup
+          path: JoySpark-Setup-x64.exe
+      - name: Publish Windows setup
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v0.1.1 --repo "${{ github.repository }}"
+          if ($LASTEXITCODE -eq 0) { throw 'Version v0.1.1 already exists; preserve the published release.' }
+          gh release create v0.1.1 JoySpark-Setup-x64.exe --target "${{ github.sha }}" --title "JoySpark v0.1.1" --notes "A simple graphical Windows installer, a desktop shortcut, and an adjustable keyboard shortcut. Download JoySpark-Setup-x64.exe and open it to install. Alt+W opens the wallpaper selector by default; change it using the tray icon. No command prompt required. Windows 10 x64; Windows 11 compatibility is not yet confirmed." --repo "${{ github.repository }}"
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
