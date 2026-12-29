@@ -37,16 +37,27 @@ jobs:
           Exit the installed JoySpark from its tray icon before starting.
           Extract all files together into their own folder and open JoySpark-Preview.exe.
           Alt+W opens the selector. Manage | Slideshow | Info are in the top-left.
-          Choose Static, Live, Mixed, Selected or Off and a time interval.
-          Use Manage to select specific wallpapers and click Slideshow.
+          Choose Static, Live, Mixed, Custom or Off and a time interval.
+          Custom opens the scrollable gallery; select wallpapers and click Save.
           Close the selector to begin automatic rotation. The regular installation is not updated.
           To resume the regular version, exit the preview from its tray and launch the installed JoySpark.
           Windows x64; this experimental preview is unsigned.
           '@ | Set-Content -LiteralPath dist\PREVIEW-README.txt -Encoding utf8
           Compress-Archive -Path dist\JoySpark-Preview.exe,dist\JoyWallpaperTrigger.exe,dist\JoyWallpaperUI.exe,dist\Static,dist\Motion,dist\Thumbs,dist\Independent,dist\PREVIEW-README.txt -DestinationPath JoySpark-Slideshow-Preview.zip
           Get-FileHash JoySpark-Slideshow-Preview.zip -Algorithm SHA256
+      - name: Render the actual interface
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $preview = Join-Path $PWD 'preview-images'
+          New-Item -ItemType Directory -Path $preview | Out-Null
+          $p = Start-Process -FilePath (Join-Path $PWD 'dist\JoyWallpaperUI.exe') -ArgumentList @('--slideshow-preview-images', ('"' + $preview + '"')) -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content dist\status.log -ErrorAction SilentlyContinue; throw "Preview capture failed: $($p.ExitCode)" }
+          if ((Get-ChildItem -LiteralPath $preview -Filter '*.png').Count -ne 2) { throw 'Missing preview images' }
       - uses: actions/upload-artifact@v4
         with:
           name: JoySpark-Slideshow-Preview
-          path: JoySpark-Slideshow-Preview.zip
+          path: |
+            JoySpark-Slideshow-Preview.zip
+            preview-images/*.png
           if-no-files-found: error
