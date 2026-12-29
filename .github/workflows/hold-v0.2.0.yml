@@ -1,0 +1,20 @@
+name: Hold JoySpark 0.2.0 download
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/hold-v0.2.0.yml'
+permissions:
+  contents: write
+jobs:
+  hold:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Keep the release and asset in draft during review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v0.2.0 --repo "${{ github.repository }}" --json tagName,isDraft,assets
+          gh release edit v0.2.0 --draft --repo "${{ github.repository }}"
+          gh release view v0.2.0 --repo "${{ github.repository }}" --json tagName,isDraft
+          test "$(gh release view v0.2.0 --repo "${{ github.repository }}" --json isDraft --jq .isDraft)" = true
