@@ -1,0 +1,52 @@
+name: JoySpark Slideshow Preview
+on:
+  push:
+    branches: [slideshow-preview]
+    paths:
+      - 'src/**'
+      - 'build.cmd'
+      - 'test.cmd'
+      - 'tests/**'
+      - '.github/workflows/slideshow-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: joyspark-slideshow-preview
+  cancel-in-progress: true
+jobs:
+  preview:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: cmd
+        run: call build.cmd
+      - name: Verify
+        shell: cmd
+        run: call test.cmd
+      - name: Create portable preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\JoySpark.ico /out:dist\JoySpark-Preview.exe /r:System.Windows.Forms.dll src\PreviewLauncher.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Preview launcher compilation failed' }
+          @'
+          JoySpark Slideshow Preview — separate portable build
+          Exit the installed JoySpark from its tray icon before starting.
+          Extract all files together into their own folder and open JoySpark-Preview.exe.
+          Alt+W opens the selector. Manage | Slideshow | Info are in the top-left.
+          Choose Static, Live, Mixed, Selected or Off and a time interval.
+          Use Manage to select specific wallpapers and click Slideshow.
+          Close the selector to begin automatic rotation. The regular installation is not updated.
+          To resume the regular version, exit the preview from its tray and launch the installed JoySpark.
+          Windows x64; this experimental preview is unsigned.
+          '@ | Set-Content -LiteralPath dist\PREVIEW-README.txt -Encoding utf8
+          Compress-Archive -Path dist\JoySpark-Preview.exe,dist\JoyWallpaperTrigger.exe,dist\JoyWallpaperUI.exe,dist\Static,dist\Motion,dist\Thumbs,dist\Independent,dist\PREVIEW-README.txt -DestinationPath JoySpark-Slideshow-Preview.zip
+          Get-FileHash JoySpark-Slideshow-Preview.zip -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JoySpark-Slideshow-Preview
+          path: JoySpark-Slideshow-Preview.zip
+          if-no-files-found: error
