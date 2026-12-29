@@ -23,7 +23,7 @@ No command prompt, administrator rights, account or subscription required. Choos
 
 JoySpark includes five static and three silent live wallpapers. Add your own using **+ Add**.
 
-> Requires Windows x64 and .NET Framework 4.8. Supported web/GIF wallpapers require Microsoft Edge WebView2 Runtime. Compatibility can vary by Windows version and graphics hardware.
+> For Windows PCs. Some web/GIF wallpapers require Microsoft Edge WebView2 Runtime.
 
 ## Controls
 
@@ -60,14 +60,3 @@ Designed to make video loops smoother without re-encoding your original files. R
 ## Compatibility
 
 Import common local image, video and supported self-contained HTML wallpaper files. Playback depends on the installed codecs and graphics hardware. Your library stays on your device.
-
-## Build from source
-
-1. Clone or download the repository on Windows 10 x64.
-2. Run **build.cmd** (requires .NET Framework 4.8 and a .NET SDK; it downloads and verifies the pinned official WebView2 SDK).
-3. Run **test.cmd** for the archive safety regression.
-4. Run **install.cmd** to install the built application for the current user.
-
-The graphical installer stores files in **%LOCALAPPDATA%\\JoyWallpaperSelector** and offers optional automatic startup.
-
-Built with C#, WPF, Media Foundation, Direct3D 11 and WebView2.
