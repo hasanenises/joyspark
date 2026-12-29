@@ -254,7 +254,7 @@ namespace JoyWallpaper {
    manage=CompactButton(MakeButton("\u2630 Manage"));manage.ToolTip="Library and archive";manage.Click+=(s,e)=>Manage();toolbarLeft.Children.Add(manage);
    info=CompactButton(MakeButton("\u24d8"));info.Width=32;info.Padding=new Thickness(0);info.FontSize=16;info.Margin=new Thickness(7,0,0,0);info.ToolTip="JoySpark controls";System.Windows.Automation.AutomationProperties.SetName(info,"Controls");toolbarLeft.Children.Add(info);
    helpPanel=new Border{Background=BrushOf("#f0162334"),BorderBrush=BrushOf("#7388a1"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),Padding=new Thickness(16,13,16,13),Width=322,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(16,50,0,0),Visibility=Visibility.Collapsed};
-   var hints=new StackPanel();hints.Children.Add(MenuText("CONTROLS",12,"#facc15",true));foreach(string line in new[]{"Ctrl + Alt + W     Open / close JoySpark","\u2190  \u2192     Browse wallpapers","\u2191  \u2193     Switch static / live","Enter     Apply selected wallpaper","Esc     Cancel","Delete     Remove selected copy"}){var hint=MenuText(line,13,"#e4edf8");hint.Margin=new Thickness(0,8,0,0);hints.Children.Add(hint);}helpPanel.Child=hints;Panel.SetZIndex(helpPanel,100);ui.Children.Add(helpPanel);
+   var hints=new StackPanel();hints.Children.Add(MenuText("CONTROLS",12,"#facc15",true));foreach(string line in new[]{"Alt + W (default)     Change in tray menu","\u2190  \u2192     Browse wallpapers","\u2191  \u2193     Switch static / live","Enter     Apply selected wallpaper","Esc     Cancel","Delete     Remove selected copy"}){var hint=MenuText(line,13,"#e4edf8");hint.Margin=new Thickness(0,8,0,0);hints.Children.Add(hint);}helpPanel.Child=hints;Panel.SetZIndex(helpPanel,100);ui.Children.Add(helpPanel);
    info.Click+=(s,e)=>{helpPanel.Visibility=helpPanel.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;};
 
    PreviewKeyDown+=OnKey;Closing+=(s,e)=>{if(!closing&&!importing){e.Cancel=true;Cancel();}};Deactivated+=(s,e)=>{if(!importing&&!closing)Cancel();};Closed+=(s,e)=>{StopPreview();lock(imageLock){loadClosed=true;imageJobs.Clear();}bitmapCache.Clear();bitmapLru.Clear();foreach(var a in Manager.Groups)foreach(var ent in a){ent.Bitmap=null;ent.Card=null;ent.Content=null;ent.Scale=null;ent.Translate=null;}closed();};
@@ -571,9 +571,9 @@ namespace JoyWallpaper {
     if(!File.Exists(Manager.OriginalFile))File.WriteAllText(Manager.OriginalFile,Native.CurrentWallpaper());
     app=new System.Windows.Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};app.DispatcherUnhandledException+=(s,e)=>{Manager.Log("Exception "+e.Exception.Message);MessageBox.Show(e.Exception.Message,"JoySpark");e.Handled=true;};
     var p=new HwndSourceParameters("JoyWallpaperHotkey"){ParentWindow=new IntPtr(-3),Width=0,Height=0,WindowStyle=0};source=new HwndSource(p);source.AddHook(Hook);
-    if(!Native.RegisterHotKey(source.Handle,4201,0x0001|0x0002|0x4000,0x57)){Manager.Log("Hotkey unavailable");MessageBox.Show("Ctrl + Alt + W is already used by another application.","JoySpark");source.Dispose();return;}
-    Manager.Log("Ready: Ctrl+Alt+W");
-    tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location),Text="JoySpark (Ctrl+Alt+W)",Visible=true};
+    if(!Native.RegisterHotKey(source.Handle,4201,0x0001|0x4000,0x57)){Manager.Log("Hotkey unavailable");MessageBox.Show("Alt + W is already used by another application.","JoySpark");source.Dispose();return;}
+    Manager.Log("Ready: Alt+W");
+    tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location),Text="JoySpark (Alt+W)",Visible=true};
     var menu=new Forms.ContextMenuStrip();menu.Items.Add("Choose wallpaper",null,(s,e)=>app.Dispatcher.BeginInvoke(new Action(Toggle)));menu.Items.Add("Restore previous wallpaper",null,(s,e)=>app.Dispatcher.BeginInvoke(new Action(Manager.Restore)));menu.Items.Add("Exit JoySpark",null,(s,e)=>app.Dispatcher.BeginInvoke(new Action(Exit)));tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>app.Dispatcher.BeginInvoke(new Action(Toggle));app.Run();
    }catch(Exception e){Manager.Log("Fatal "+e.ToString());}
   }
