@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚡ JoySpark
+# ⚡ JoySpark — Live Wallpaper Manager
 **Your desktop, one shortcut away.**
 
 A lightweight, independent Windows wallpaper selector for static and live backgrounds.
@@ -9,7 +9,7 @@ A lightweight, independent Windows wallpaper selector for static and live backgr
 
 ![JoySpark animated wallpaper carousel](docs/carousel-demo.gif)
 
-[View a static screenshot](docs/preview.png)
+[Watch the full-quality demo (MP4)](docs/joyspark-demo.mp4) · [View a static screenshot](docs/preview.png)
 
 </div>
 
