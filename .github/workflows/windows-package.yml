@@ -3,8 +3,6 @@ on:
   push:
     paths:
       - '.github/workflows/windows-package.yml'
-      - 'src/JoySparkSetup.cs'
-      - 'src/JoyWallpaperTrigger.cs'
   workflow_dispatch:
 permissions:
   contents: write
@@ -40,7 +38,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view v0.1.1 --repo "${{ github.repository }}"
-          if ($LASTEXITCODE -eq 0) { throw 'Version v0.1.1 already exists; preserve the published release.' }
-          gh release create v0.1.1 JoySpark-Setup-x64.exe --target "${{ github.sha }}" --title "JoySpark v0.1.1" --notes "A simple graphical Windows installer, a desktop shortcut, and an adjustable keyboard shortcut. Download JoySpark-Setup-x64.exe and open it to install. Alt+W opens the wallpaper selector by default; change it using the tray icon. No command prompt required. Windows 10 x64; Windows 11 compatibility is not yet confirmed." --repo "${{ github.repository }}"
+          gh release view v0.1.2 --repo "${{ github.repository }}"
+          if ($LASTEXITCODE -eq 0) { throw 'Version v0.1.2 already exists; preserve the published release.' }
+          gh release create v0.1.2 JoySpark-Setup-x64.exe --target "${{ github.sha }}" --title "JoySpark v0.1.2" --notes "A simple graphical Windows installer, a desktop shortcut, and an adjustable keyboard shortcut. Download JoySpark-Setup-x64.exe and open it to install. Alt+W opens the wallpaper selector by default; change it using the tray icon. No command prompt required. Windows x64 with .NET Framework 4.8 required." --repo "${{ github.repository }}"
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
