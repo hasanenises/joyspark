@@ -5,7 +5,7 @@
 
 A lightweight Windows wallpaper manager designed for smooth, effortless desktop customization.
 
-[Release history](https://github.com/hasanenises/joyspark/releases) · [How to install](#quick-start) · [Features](#features)
+[Download JoySpark for Windows x64](https://github.com/hasanenises/joyspark/releases/latest/download/JoySpark-Setup-x64.exe) · [Release history](https://github.com/hasanenises/joyspark/releases) · [How to install](#quick-start) · [Features](#features)
 
 ![JoySpark animated wallpaper carousel](https://raw.githubusercontent.com/hasanenises/joyspark/5cb8489dc906feea30c02ed9eab526e4b536e011/docs/carousel-demo.gif)
 
@@ -15,9 +15,11 @@ A lightweight Windows wallpaper manager designed for smooth, effortless desktop 
 
 ## Quick start
 
-1. The v0.2.0 installer is temporarily on hold pending a security review. Do not run the affected file or override antivirus protection.
-2. When a reviewed setup is available, double-click the setup file and select **Install** or **Update** if JoySpark is already installed. Exit the running app from its tray icon before updating; your wallpaper library and settings are preserved.
+1. Download [JoySpark-Setup-x64.exe](https://github.com/hasanenises/joyspark/releases/latest/download/JoySpark-Setup-x64.exe).
+2. If JoySpark is running, exit it from the system tray. Double-click the setup file and choose **Install** or **Update**. Updating keeps your wallpaper library and settings.
 3. Open JoySpark from your desktop or press **Alt + W**.
+
+> **Already downloaded v0.2.0?** The installer was rebuilt under the same file name. Discard the earlier copy and compare the new download with the SHA-256 in the [v0.2.0 release notes](https://github.com/hasanenises/joyspark/releases/tag/v0.2.0). This build is unsigned. Keep antivirus protection enabled.
 
 No command prompt, administrator rights, account or subscription required. Choose whether JoySpark should start automatically when you sign in. To change your keyboard shortcut, right-click the JoySpark tray icon and choose **Keyboard shortcut**.
 
