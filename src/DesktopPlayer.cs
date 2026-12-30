@@ -121,8 +121,12 @@ namespace JoyWallpaper {
    var c=web.CoreWebView2;c.Settings.AreDevToolsEnabled=false;c.Settings.AreDefaultContextMenusEnabled=false;c.Settings.AreHostObjectsAllowed=false;c.Settings.IsWebMessageEnabled=false;c.Settings.IsStatusBarEnabled=false;
    c.SetVirtualHostNameToFolderMapping("joywallpaper.example",folder,CoreWebView2HostResourceAccessKind.DenyCors);
    c.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
-   c.WebResourceRequested+=(s,e)=>{Uri u;if(!Uri.TryCreate(e.Request.Uri,UriKind.Absolute,out u)||!(u.Host=="joywallpaper.example"||u.Scheme=="data"||u.Scheme=="blob"||u.Scheme=="about"))e.Response=environment.CreateWebResourceResponse(null,403,"Blocked external resource","Content-Type: text/plain");};
-   c.NavigationStarting+=(s,e)=>{Uri u;if(Uri.TryCreate(e.Uri,UriKind.Absolute,out u)&&!(u.Host=="joywallpaper.example"||u.Scheme=="about"||u.Scheme=="data"))e.Cancel=true;};
+   // Wallpaper HTML must remain inside the local, virtual HTTPS origin and may never open another program.
+   Func<string,bool> localUri=raw=>{Uri u;return Uri.TryCreate(raw,UriKind.Absolute,out u)&&((u.Scheme=="https"&&u.Host=="joywallpaper.example"&&u.IsDefaultPort&&String.IsNullOrEmpty(u.UserInfo))||u.Scheme=="data"||u.Scheme=="blob"||u.Scheme=="about");};
+   c.WebResourceRequested+=(s,e)=>{if(!localUri(e.Request.Uri))e.Response=environment.CreateWebResourceResponse(null,403,"Blocked external resource","Content-Type: text/plain");};
+   c.NavigationStarting+=(s,e)=>{if(!localUri(e.Uri))e.Cancel=true;};
+   c.FrameNavigationStarting+=(s,e)=>{if(!localUri(e.Uri))e.Cancel=true;};
+   c.LaunchingExternalUriScheme+=(s,e)=>e.Cancel=true;
    c.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;c.NewWindowRequested+=(s,e)=>e.Handled=true;c.DownloadStarting+=(s,e)=>e.Cancel=true;
    c.NavigationCompleted+=async (s,e)=>{
     if(!e.IsSuccess){State("ERROR Web navigation "+e.WebErrorStatus);Close();return;}
