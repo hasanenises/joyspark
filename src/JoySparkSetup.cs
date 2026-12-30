@@ -8,6 +8,11 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
+[assembly: AssemblyProduct("JoySpark")]
+[assembly: AssemblyTitle("JoySpark Setup")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.0")]
+
 internal static class JoySparkSetup {
     const string Payload = "JoySpark.Payload";
     static readonly string[] Required = { "JoyWallpaperTrigger.exe", "JoyWallpaperUI.exe", @"Independent\JoyWallpaperPlayer.exe", @"Independent\Microsoft.Web.WebView2.Core.dll", @"Independent\Microsoft.Web.WebView2.Wpf.dll", @"Independent\WebView2Loader.dll" };

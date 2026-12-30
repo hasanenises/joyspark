@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: c892a50d0ba496f43ef87afe44daca0855a10b12
+          ref: 760c920ab2d9718397164c85078460bcb4db216d
           persist-credentials: false
       - name: Build app
         shell: cmd
