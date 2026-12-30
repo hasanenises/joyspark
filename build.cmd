@@ -23,7 +23,7 @@ if errorlevel 1 exit /b 1
 if errorlevel 1 exit /b 1
 "%FX%\csc.exe" /nologo /target:winexe /optimize+ /platform:x64 /win32icon:assets\JoySpark.ico /out:dist\JoyWallpaperTrigger.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll src\JoyWallpaperTrigger.cs src\SlideshowSettings.cs
 if errorlevel 1 exit /b 1
-"%FX%\csc.exe" /nologo /target:winexe /optimize+ /platform:x64 /unsafe /out:dist\Independent\JoyWallpaperPlayer.exe "/r:%WPF%\PresentationCore.dll" "/r:%WPF%\PresentationFramework.dll" "/r:%WPF%\WindowsBase.dll" "/r:%FX%\System.Xaml.dll" /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:dist\Independent\Microsoft.Web.WebView2.Core.dll /r:dist\Independent\Microsoft.Web.WebView2.Wpf.dll src\DesktopPlayer.cs src\MfFrames.cs src\BufferedLoop.cs src\DirectGpuLoop.cs src\GpuSurface.cs src\SmoothLoop.cs src\LivelyProjects.cs
+"%FX%\csc.exe" /nologo /target:winexe /optimize+ /platform:x64 /unsafe /win32manifest:src\JoyWallpaperPlayer.manifest /out:dist\Independent\JoyWallpaperPlayer.exe "/r:%WPF%\PresentationCore.dll" "/r:%WPF%\PresentationFramework.dll" "/r:%WPF%\WindowsBase.dll" "/r:%FX%\System.Xaml.dll" /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:dist\Independent\Microsoft.Web.WebView2.Core.dll /r:dist\Independent\Microsoft.Web.WebView2.Wpf.dll src\DesktopPlayer.cs src\MfFrames.cs src\BufferedLoop.cs src\DirectGpuLoop.cs src\GpuSurface.cs src\SmoothLoop.cs src\LivelyProjects.cs
 if errorlevel 1 exit /b 1
 xcopy /E /I /Y assets\Static dist\Static >nul
 if errorlevel 1 exit /b 1

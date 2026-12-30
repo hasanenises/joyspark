@@ -71,14 +71,27 @@ namespace JoyWallpaper {
    return FindHost();
   }
   public static bool GetSurfaceSize(IntPtr h,out Rect r){return GetClientRect(h,out r)&&r.R>r.L&&r.B>r.T;}
-  public static bool PlaceOwnSurface(IntPtr own,IntPtr parent,IntPtr icons){
-   if(icons==IntPtr.Zero)return true;
+  [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+  static extern IntPtr CreateWindowEx(uint ex,string cls,string title,uint style,int x,int y,int w,int h,IntPtr parent,IntPtr menu,IntPtr instance,IntPtr param);
+  [DllImport("user32.dll")]public static extern bool DestroyWindow(IntPtr window);
+  public static IntPtr CreateWallpaperLayer(IntPtr parent,IntPtr icons,int w,int h){
    uint pid=ShellPid(parent);
-   if(pid==0||GetParent(icons)!=parent||!Owned(icons,pid)||GetParent(own)!=parent)return false;
-   if(!SetLayeredWindowAttributes(own,0,255,2))return false;
-   // Position only our own window beneath the icons; do not move or hide Explorer windows.
-   if(!SetWindowPos(own,icons,0,0,0,0,0x0001|0x0002|0x0010))return false;
-   return GetWindow(icons,2)==own;
+   if(pid==0||GetParent(icons)!=parent||!Owned(icons,pid))throw new InvalidOperationException("Desktop icon host changed.");
+   // WPF strips WS_EX_LAYERED from opaque HwndSource windows. Put the WPF
+   // surface and its native video children inside our own layered container.
+   const uint WS_EX_LAYERED=0x80000, WS_EX_NOACTIVATE=0x08000000, WS_EX_TRANSPARENT=0x20;
+   const uint WS_CHILD=0x40000000, WS_CLIPCHILDREN=0x02000000, WS_CLIPSIBLINGS=0x04000000;
+   IntPtr own=CreateWindowEx(WS_EX_LAYERED|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,"STATIC",null,
+    WS_CHILD|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,0,0,w,h,parent,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
+   if(own==IntPtr.Zero)throw new System.ComponentModel.Win32Exception();
+   try{
+    if(!SetLayeredWindowAttributes(own,0,255,2))throw new System.ComponentModel.Win32Exception();
+    // Place the container below the verified icons before showing it. Never move Explorer windows.
+    if(!SetWindowPos(own,icons,0,0,w,h,0x0010))throw new System.ComponentModel.Win32Exception();
+    if(GetParent(own)!=parent||GetWindow(icons,2)!=own)throw new InvalidOperationException("Could not place wallpaper below desktop icons.");
+    if(!SetWindowPos(own,IntPtr.Zero,0,0,w,h,0x0010|0x0004|0x0040))throw new System.ComponentModel.Win32Exception();
+    return own;
+   }catch{DestroyWindow(own);throw;}
   }
   public static IntPtr EnsureHost(out IntPtr icons){
    var host=FindCompatibleHost(out icons);if(host!=IntPtr.Zero)return host;
@@ -99,7 +112,7 @@ namespace JoyWallpaper {
  }
  class DesktopPlayer {
   readonly string root,selected,log,status;readonly bool test;
-  System.Windows.Application app;HwndSource window;Grid grid;IntPtr parent;BufferedLoop media;DirectGpuLoop gpu;WebView2 web;DispatcherTimer pulse;EventWaitHandle stop;bool ready;DateTime start;int checks,screenWidth,screenHeight;
+  System.Windows.Application app;HwndSource window;Grid grid;IntPtr parent,layer;BufferedLoop media;DirectGpuLoop gpu;WebView2 web;DispatcherTimer pulse;EventWaitHandle stop;bool ready;DateTime start;int checks,screenWidth,screenHeight;
   public DesktopPlayer(string r,string file,bool demo){root=r;selected=file;test=demo;log=Path.Combine(root,"independent.log");status=Path.Combine(root,"independent-state.txt");}
   void Log(string s){try{File.AppendAllText(log,DateTime.Now.ToString("s")+" "+s+Environment.NewLine);}catch{}}
   void State(string s){try{File.WriteAllText(status,s+"\n"+selected+"\n"+System.Diagnostics.Process.GetCurrentProcess().Id);}catch{}Log(s);}
@@ -112,10 +125,11 @@ namespace JoyWallpaper {
    app.DispatcherUnhandledException+=(s,e)=>{State("ERROR "+e.Exception.Message);e.Handled=true;Close();};
    IntPtr icons;parent=ShellSurface.EnsureHost(out icons);if(parent==IntPtr.Zero){State("ERROR Could not find a compatible Windows desktop wallpaper surface.");return 2;}
    ShellSurface.Rect r;if(!ShellSurface.GetSurfaceSize(parent,out r)){State("ERROR Desktop wallpaper surface has an invalid size.");return 2;}int w=r.R-r.L,h=r.B-r.T;screenWidth=w;screenHeight=h;
-   int extendedStyle=0x080000A0|(icons!=IntPtr.Zero?0x00080000:0);
-   var param=new HwndSourceParameters("JoyWallpaper Independent"){ParentWindow=parent,PositionX=0,PositionY=0,Width=w,Height=h,WindowStyle=unchecked((int)0x50000000),ExtendedWindowStyle=extendedStyle};
+   if(icons!=IntPtr.Zero)layer=ShellSurface.CreateWallpaperLayer(parent,icons,w,h);
+   IntPtr host=layer!=IntPtr.Zero?layer:parent;
+   var param=new HwndSourceParameters("JoyWallpaper Independent"){ParentWindow=host,PositionX=0,PositionY=0,Width=w,Height=h,WindowStyle=unchecked((int)0x50000000),ExtendedWindowStyle=0x080000A0};
    window=new HwndSource(param);grid=new Grid{Background=Brushes.Black};window.RootVisual=grid;
-   if(ShellSurface.GetParent(window.Handle)!=parent||!ShellSurface.IsWindowVisible(window.Handle)||!ShellSurface.PlaceOwnSurface(window.Handle,parent,icons)){State("ERROR Desktop background surface could not be placed below the icons.");Close();return 3;}
+   if(ShellSurface.GetParent(window.Handle)!=host||!ShellSurface.IsWindowVisible(window.Handle)){State("ERROR Desktop background surface could not be placed below the icons.");Close();return 3;}
    Log(icons==IntPtr.Zero?"Classic desktop layout":"Raised desktop layout");
    Log("Child "+window.Handle+" parent "+parent+" size "+w+"x"+h);
    app.Dispatcher.BeginInvoke(new Action(()=>{if(Directory.Exists(selected)){var e=LivelyProjects.ReadProject(selected);if(String.IsNullOrWhiteSpace(e.PreviewPath))StartWeb(selected,null);else StartMedia(e.PreviewPath);}else StartMedia(selected);}),DispatcherPriority.ApplicationIdle);
@@ -200,7 +214,7 @@ namespace JoyWallpaper {
    // Selected animated wallpaper keeps playing behind foreground windows; static selection stops the process.
 
   }
-  void Close(){try{if(pulse!=null)pulse.Stop();if(gpu!=null){gpu.Dispose();gpu=null;}if(media!=null){media.Dispose();media=null;}if(web!=null){web.Dispose();web=null;}if(window!=null){window.Dispose();window=null;}if(stop!=null){stop.Dispose();stop=null;}Log("Independent host stopped");if(app!=null)app.Shutdown();}catch{}}
+  void Close(){try{if(pulse!=null)pulse.Stop();if(gpu!=null){gpu.Dispose();gpu=null;}if(media!=null){media.Dispose();media=null;}if(web!=null){web.Dispose();web=null;}if(window!=null){window.Dispose();window=null;}if(layer!=IntPtr.Zero){ShellSurface.DestroyWindow(layer);layer=IntPtr.Zero;}if(stop!=null){stop.Dispose();stop=null;}Log("Independent host stopped");if(app!=null)app.Shutdown();}catch{}}
  }
  static class IndependentMain {
   [STAThread]static int Main(string[] args){if(args.Length<1)return 1;string root=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,".."));return new DesktopPlayer(root,Path.GetFullPath(args[0]),args.Contains("--test")).Run();}
