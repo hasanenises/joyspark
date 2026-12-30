@@ -264,11 +264,13 @@ namespace JoyWallpaper {
    Rect r=SystemParameters.WorkArea;Left=r.Left;Top=r.Top;Width=r.Width;Height=r.Height;W=r.Width;H=r.Height;overviewClip=new RectangleGeometry(new Rect(0,0,W,H),16,16);overviewClip.Freeze();fullClip=new RectangleGeometry(new Rect(0,0,W,H));fullClip.Freeze();
    Manager.Load();string current=Manager.Selected();
    for(int g=0;g<2;g++){int at=Manager.Groups[g].FindIndex(e=>String.Equals(e.Path,current,StringComparison.OrdinalIgnoreCase));if(at>=0){group=g;selected=at;last[g]=at;}}
-   ui=new Grid();Content=ui;field=new Canvas{ClipToBounds=true,Background=new RadialGradientBrush(Color.FromArgb(188,38,53,76),Color.FromArgb(210,8,14,24))};ui.Children.Add(field);
+   ui=new Grid();Content=ui;field=new Canvas{ClipToBounds=true,Background=Brushes.Transparent};ui.Children.Add(field);
 
    caption=new TextBlock{Foreground=Brushes.White,FontSize=23,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,H*.105),IsHitTestVisible=false};ui.Children.Add(caption);
    indicator=new TextBlock{Foreground=BrushOf("#b7cce1"),FontSize=12,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,H*.055),IsHitTestVisible=false};ui.Children.Add(indicator);
    status=new TextBlock{Foreground=BrushOf("#ffd69c"),FontSize=13,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,12),IsHitTestVisible=false};ui.Children.Add(status);
+   // Keep status and empty-state text readable over light wallpapers without dimming the desktop.
+   foreach(var label in new[]{caption,indicator,status})label.Effect=new System.Windows.Media.Effects.DropShadowEffect{Color=Colors.Black,ShadowDepth=0,BlurRadius=8,Opacity=.9};
    category=CompactButton(MakeButton("\u2191 Live"));category.VerticalAlignment=VerticalAlignment.Top;category.HorizontalAlignment=HorizontalAlignment.Center;category.Margin=new Thickness(0,12,0,0);category.ToolTip="Switch between static and live wallpapers";category.Click+=(s,e)=>Switch(1-group);ui.Children.Add(category);
    add=CompactButton(StyledButton("+ Add","#facc15","#142031","#facc15",false));add.VerticalAlignment=VerticalAlignment.Top;add.HorizontalAlignment=HorizontalAlignment.Right;add.Margin=new Thickness(0,12,16,0);add.ToolTip="Add wallpaper";add.Click+=(s,e)=>Import();ui.Children.Add(add);
    var toolbarLeft=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(16,12,0,0)};ui.Children.Add(toolbarLeft);
