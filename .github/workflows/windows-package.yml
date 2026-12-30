@@ -1,6 +1,9 @@
 name: JoySpark Windows package
 on:
   workflow_dispatch:
+  push:
+    branches: [build/joyspark-0.2.0-7e0d91a]
+    paths: ['.github/workflows/windows-package.yml']
 permissions:
   contents: read
 concurrency:
@@ -11,6 +14,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 7e0d91a109b4b277f00a1c42cc8494ee8c7a3626
+          persist-credentials: false
       - name: Build app
         shell: cmd
         run: build.cmd
@@ -26,4 +32,49 @@ jobs:
           & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\JoySpark.ico /out:JoySpark-Setup-x64.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /resource:payload.zip,JoySpark.Payload src\JoySparkSetup.cs
           if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed" }
           Get-FileHash JoySpark-Setup-x64.exe -Algorithm SHA256
-      # Security-review build only. No installer is distributed from this workflow.
+      - name: Check the setup and payload with Microsoft Defender when available
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $defender = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+          $service = Get-Service WinDefend -ErrorAction SilentlyContinue
+          if (!(Test-Path $defender) -or $service.Status -ne 'Running') {
+            Write-Warning 'No running Defender service on this VM. Scan the output separately before publication.'
+            exit 0
+          }
+          Get-MpComputerStatus | Format-List AMEngineVersion,AntivirusSignatureVersion,AntivirusSignatureLastUpdated
+          foreach ($target in 'JoySpark-Setup-x64.exe','dist') {
+            & $defender -Scan -ScanType 3 -File (Join-Path $PWD $target)
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path $target)) { throw "Defender check failed for $target" }
+          }
+          if (Get-MpThreatDetection) { throw 'Defender reported a detection' }
+      - name: Test installation, updating, settings retention, shortcuts and image loading
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($file in 'JoySpark-Setup-x64.exe','dist\JoyWallpaperUI.exe') {
+            $p = Start-Process -FilePath (Join-Path $PWD $file) -ArgumentList '--self-test' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$file self-test failed ($($p.ExitCode))" }
+          }
+          Get-Content dist\self-test.txt
+          if ((Get-Content dist\self-test.txt -Raw) -notmatch 'images=5 motion=3\s+PASS') { throw 'Sample check failed' }
+          Get-FileHash JoySpark-Setup-x64.exe -Algorithm SHA256 | Format-List
+      - name: Test live playback if a Windows desktop is available
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Get-Process explorer -ErrorAction SilentlyContinue)) {
+            Write-Warning 'Windows Explorer is unavailable on this runner.'
+            exit 0
+          }
+          $sample = Get-ChildItem dist\Motion\*.mp4 | Select-Object -First 1
+          $p = Start-Process -FilePath (Resolve-Path dist\Independent\JoyWallpaperPlayer.exe) -ArgumentList @(('"' + $sample.FullName + '"'), '--test') -Wait -PassThru
+          Get-Content dist\independent.log
+          if ($p.ExitCode -ne 0) { throw "Live playback test failed ($($p.ExitCode))" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: JoySpark-Windows-Setup
+          path: JoySpark-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 1
