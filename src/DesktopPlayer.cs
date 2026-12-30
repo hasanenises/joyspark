@@ -48,8 +48,40 @@ namespace JoyWallpaper {
   [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr FindWindow(string cls,string title);
   [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
   [DllImport("user32.dll",SetLastError=true)]static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,IntPtr w,IntPtr l,uint flags,uint timeout,out IntPtr result);
-  public static IntPtr EnsureHost(){
-   var host=FindHost();if(host!=IntPtr.Zero)return host;
+  // Modern Explorer may use a layered icon view and a wallpaper child within Progman.
+  // Only accept this layout when both children belong to the verified Explorer process.
+  [DllImport("user32.dll",EntryPoint="GetWindowLongW")]static extern int WindowStyle(IntPtr h,int index);
+  [DllImport("user32.dll")]static extern bool GetClientRect(IntPtr h,out Rect r);
+  [DllImport("user32.dll",SetLastError=true)]static extern bool SetLayeredWindowAttributes(IntPtr h,uint key,byte alpha,uint flags);
+  [DllImport("user32.dll",SetLastError=true)]static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int hgt,uint flags);
+  [DllImport("user32.dll")]static extern IntPtr GetWindow(IntPtr h,uint command);
+  static IntPtr FindCompatibleHost(out IntPtr icons){
+   icons=IntPtr.Zero;IntPtr prog=FindWindow("Progman",null);uint pid=ShellPid(prog);
+   if(pid!=0&&(WindowStyle(prog,-20)&0x00200000)!=0){
+    IntPtr view=FindWindowEx(prog,IntPtr.Zero,"SHELLDLL_DefView",null);
+    if(view!=IntPtr.Zero&&Owned(view,pid)){
+     IntPtr worker=FindWindowEx(prog,view,"WorkerW",null);Rect bounds;
+     if(worker!=IntPtr.Zero&&Owned(worker,pid)&&GetClientRect(prog,out bounds)&&bounds.R-bounds.L>=640&&bounds.B-bounds.T>=480){
+      icons=view;return prog;
+     }
+    }
+    // A raised desktop without its verified icon/backdrop pair is not safe to cover.
+    return IntPtr.Zero;
+   }
+   return FindHost();
+  }
+  public static bool GetSurfaceSize(IntPtr h,out Rect r){return GetClientRect(h,out r)&&r.R>r.L&&r.B>r.T;}
+  public static bool PlaceOwnSurface(IntPtr own,IntPtr parent,IntPtr icons){
+   if(icons==IntPtr.Zero)return true;
+   uint pid=ShellPid(parent);
+   if(pid==0||GetParent(icons)!=parent||!Owned(icons,pid)||GetParent(own)!=parent)return false;
+   if(!SetLayeredWindowAttributes(own,0,255,2))return false;
+   // Position only our own window beneath the icons; do not move or hide Explorer windows.
+   if(!SetWindowPos(own,icons,0,0,0,0,0x0001|0x0002|0x0010))return false;
+   return GetWindow(icons,2)==own;
+  }
+  public static IntPtr EnsureHost(out IntPtr icons){
+   var host=FindCompatibleHost(out icons);if(host!=IntPtr.Zero)return host;
    IntPtr prog=IntPtr.Zero;for(int i=0;i<8;i++){prog=FindWindow("Progman",null);if(ShellPid(prog)!=0)break;Thread.Sleep(250);}
    if(ShellPid(prog)==0)return IntPtr.Zero;
    // No public native video-wallpaper API. Ask Explorer for its temporary backdrop.
@@ -57,10 +89,10 @@ namespace JoyWallpaper {
    IntPtr ignored;SendMessageTimeout(prog,0x052C,new IntPtr(0xD),IntPtr.Zero,2,700,out ignored);Thread.Sleep(180);
    if(ShellPid(prog)==0)return IntPtr.Zero;
    SendMessageTimeout(prog,0x052C,new IntPtr(0xD),new IntPtr(1),2,700,out ignored);
-   for(int i=0;i<12;i++){host=FindHost();if(host!=IntPtr.Zero)return host;Thread.Sleep(180);}
+   for(int i=0;i<12;i++){host=FindCompatibleHost(out icons);if(host!=IntPtr.Zero)return host;Thread.Sleep(180);}
    if(ShellPid(prog)==0)return IntPtr.Zero;
    SendMessageTimeout(prog,0x052C,IntPtr.Zero,IntPtr.Zero,2,700,out ignored);
-   for(int i=0;i<8;i++){host=FindHost();if(host!=IntPtr.Zero)return host;Thread.Sleep(150);}
+   for(int i=0;i<8;i++){host=FindCompatibleHost(out icons);if(host!=IntPtr.Zero)return host;Thread.Sleep(150);}
    return IntPtr.Zero;
   }
 
@@ -78,11 +110,13 @@ namespace JoyWallpaper {
   public int Run(){try{
    EnsureAllowed();start=DateTime.UtcNow;stop=new EventWaitHandle(false,EventResetMode.ManualReset,"Local\\JoyIndependentWallpaperStopV1");stop.Reset();app=new System.Windows.Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
    app.DispatcherUnhandledException+=(s,e)=>{State("ERROR "+e.Exception.Message);e.Handled=true;Close();};
-   parent=ShellSurface.EnsureHost();if(parent==IntPtr.Zero){State("ERROR Could not prepare the desktop wallpaper surface. Try again.");return 2;}
-   ShellSurface.Rect r;ShellSurface.GetWindowRect(parent,out r);int w=r.R-r.L,h=r.B-r.T;screenWidth=w;screenHeight=h;
-   var param=new HwndSourceParameters("JoyWallpaper Independent"){ParentWindow=parent,PositionX=0,PositionY=0,Width=w,Height=h,WindowStyle=unchecked((int)0x50000000),ExtendedWindowStyle=0x080000A0};
+   IntPtr icons;parent=ShellSurface.EnsureHost(out icons);if(parent==IntPtr.Zero){State("ERROR Could not find a compatible Windows desktop wallpaper surface.");return 2;}
+   ShellSurface.Rect r;if(!ShellSurface.GetSurfaceSize(parent,out r)){State("ERROR Desktop wallpaper surface has an invalid size.");return 2;}int w=r.R-r.L,h=r.B-r.T;screenWidth=w;screenHeight=h;
+   int extendedStyle=0x080000A0|(icons!=IntPtr.Zero?0x00080000:0);
+   var param=new HwndSourceParameters("JoyWallpaper Independent"){ParentWindow=parent,PositionX=0,PositionY=0,Width=w,Height=h,WindowStyle=unchecked((int)0x50000000),ExtendedWindowStyle=extendedStyle};
    window=new HwndSource(param);grid=new Grid{Background=Brushes.Black};window.RootVisual=grid;
-   if(ShellSurface.GetParent(window.Handle)!=parent||!ShellSurface.IsWindowVisible(window.Handle)){State("ERROR Desktop background surface not attached");Close();return 3;}
+   if(ShellSurface.GetParent(window.Handle)!=parent||!ShellSurface.IsWindowVisible(window.Handle)||!ShellSurface.PlaceOwnSurface(window.Handle,parent,icons)){State("ERROR Desktop background surface could not be placed below the icons.");Close();return 3;}
+   Log(icons==IntPtr.Zero?"Classic desktop layout":"Raised desktop layout");
    Log("Child "+window.Handle+" parent "+parent+" size "+w+"x"+h);
    app.Dispatcher.BeginInvoke(new Action(()=>{if(Directory.Exists(selected)){var e=LivelyProjects.ReadProject(selected);if(String.IsNullOrWhiteSpace(e.PreviewPath))StartWeb(selected,null);else StartMedia(e.PreviewPath);}else StartMedia(selected);}),DispatcherPriority.ApplicationIdle);
    pulse=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(500)};pulse.Tick+=(s,e)=>Check();pulse.Start();app.Run();return ready?0:4;
