@@ -19,8 +19,6 @@ A lightweight Windows wallpaper manager designed for smooth, effortless desktop 
 2. If JoySpark is running, exit it from the system tray. Double-click the setup file and choose **Install** or **Update**. Updating keeps your wallpaper library and settings.
 3. Open JoySpark from your desktop or press **Alt + W**.
 
-> **Already downloaded v0.2.0?** The installer was rebuilt under the same file name. Discard the earlier copy and compare the new download with the SHA-256 in the [v0.2.0 release notes](https://github.com/hasanenises/joyspark/releases/tag/v0.2.0). This build is unsigned. Keep antivirus protection enabled.
-
 No command prompt, administrator rights, account or subscription required. Choose whether JoySpark should start automatically when you sign in. To change your keyboard shortcut, right-click the JoySpark tray icon and choose **Keyboard shortcut**.
 
 JoySpark includes five static and three silent live wallpapers. Add your own using **+ Add**.
