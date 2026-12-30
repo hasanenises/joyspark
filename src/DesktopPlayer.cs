@@ -51,6 +51,7 @@ namespace JoyWallpaper {
   // Modern Explorer may use a layered icon view and a wallpaper child within Progman.
   // Only accept this layout when both children belong to the verified Explorer process.
   [DllImport("user32.dll",EntryPoint="GetWindowLongW")]static extern int WindowStyle(IntPtr h,int index);
+  [DllImport("user32.dll",EntryPoint="SetWindowLongW",SetLastError=true)]static extern int SetWindowStyle(IntPtr h,int index,int value);
   [DllImport("user32.dll")]static extern bool GetClientRect(IntPtr h,out Rect r);
   [DllImport("user32.dll",SetLastError=true)]static extern bool SetLayeredWindowAttributes(IntPtr h,uint key,byte alpha,uint flags);
   [DllImport("user32.dll",SetLastError=true)]static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int hgt,uint flags);
@@ -75,9 +76,17 @@ namespace JoyWallpaper {
    if(icons==IntPtr.Zero)return true;
    uint pid=ShellPid(parent);
    if(pid==0||GetParent(icons)!=parent||!Owned(icons,pid)||GetParent(own)!=parent)return false;
-   if(!SetLayeredWindowAttributes(own,0,255,2))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Could not set wallpaper opacity (style 0x"+WindowStyle(own,-20).ToString("X")+").");
+   // WPF clears WS_EX_LAYERED when creating an opaque HwndSource. Restore it
+   // only on our own child after creation, retaining native video and WebView children.
+   const int GWL_EXSTYLE=-20, WS_EX_LAYERED=0x00080000;
+   int style=WindowStyle(own,GWL_EXSTYLE);
+   if((style&WS_EX_LAYERED)==0){
+    SetWindowStyle(own,GWL_EXSTYLE,style|WS_EX_LAYERED);
+    if((WindowStyle(own,GWL_EXSTYLE)&WS_EX_LAYERED)==0)return false;
+   }
+   if(!SetLayeredWindowAttributes(own,0,255,2))return false;
    // Position only our own window beneath the icons; do not move or hide Explorer windows.
-   if(!SetWindowPos(own,icons,0,0,0,0,0x0001|0x0002|0x0010))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Could not position the wallpaper window.");
+   if(!SetWindowPos(own,icons,0,0,0,0,0x0001|0x0002|0x0010))return false;
    return GetWindow(icons,2)==own;
   }
   public static IntPtr EnsureHost(out IntPtr icons){
@@ -112,8 +121,7 @@ namespace JoyWallpaper {
    app.DispatcherUnhandledException+=(s,e)=>{State("ERROR "+e.Exception.Message);e.Handled=true;Close();};
    IntPtr icons;parent=ShellSurface.EnsureHost(out icons);if(parent==IntPtr.Zero){State("ERROR Could not find a compatible Windows desktop wallpaper surface.");return 2;}
    ShellSurface.Rect r;if(!ShellSurface.GetSurfaceSize(parent,out r)){State("ERROR Desktop wallpaper surface has an invalid size.");return 2;}int w=r.R-r.L,h=r.B-r.T;screenWidth=w;screenHeight=h;
-   int extendedStyle=0x080000A0|(icons!=IntPtr.Zero?0x00080000:0);
-   var param=new HwndSourceParameters("JoyWallpaper Independent"){ParentWindow=parent,PositionX=0,PositionY=0,Width=w,Height=h,WindowStyle=unchecked((int)0x50000000),ExtendedWindowStyle=extendedStyle};
+   var param=new HwndSourceParameters("JoyWallpaper Independent"){ParentWindow=parent,PositionX=0,PositionY=0,Width=w,Height=h,WindowStyle=unchecked((int)0x50000000),ExtendedWindowStyle=0x080000A0};
    window=new HwndSource(param);grid=new Grid{Background=Brushes.Black};window.RootVisual=grid;
    if(ShellSurface.GetParent(window.Handle)!=parent||!ShellSurface.IsWindowVisible(window.Handle)){State("ERROR Desktop background surface not attached");Close();return 3;}
    if(!ShellSurface.PlaceOwnSurface(window.Handle,parent,icons)){State("ERROR Desktop background surface could not be placed below the icons.");Close();return 3;}

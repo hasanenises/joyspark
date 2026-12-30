@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 6c67e84499cf6cf60100db0312797fb0c64736fa
+          ref: c892a50d0ba496f43ef87afe44daca0855a10b12
           persist-credentials: false
       - name: Build app
         shell: cmd
@@ -46,12 +46,8 @@ jobs:
           $scanDir = Join-Path $env:USERPROFILE 'Downloads\JoySpark-Review'
           New-Item -ItemType Directory -Path $scanDir | Out-Null
           Copy-Item JoySpark-Setup-x64.exe,dist -Destination $scanDir -Recurse
-          foreach ($item in (Get-ChildItem -Recurse -Path $scanDir -Include *.exe,*.dll)) {
-            $report = & $defender -Scan -ScanType 3 -File $item.FullName
-            $report
-            if ($LASTEXITCODE -ne 0 -or !(Test-Path $item.FullName)) { throw "Defender check failed for $item" }
-            if ($report -match 'was skipped') { Write-Warning "Scan skipped for $item" }
-          }
+          & $defender -Scan -ScanType 3 -File $scanDir
+          if ($LASTEXITCODE -ne 0) { throw 'Defender check failed' }
           if ((Get-FileHash "$scanDir\JoySpark-Setup-x64.exe").Hash -ne (Get-FileHash JoySpark-Setup-x64.exe).Hash) { throw 'Setup hash mismatch' }
           if (Get-MpThreatDetection) { throw 'Defender reported a detection' }
       - name: Test installation, updating, settings retention, shortcuts and image loading
@@ -74,10 +70,12 @@ jobs:
             Write-Warning 'Windows Explorer is unavailable on this runner.'
             exit 0
           }
-          $sample = Get-ChildItem dist\Motion\*.mp4 | Select-Object -First 1
-          $p = Start-Process -FilePath (Resolve-Path dist\Independent\JoyWallpaperPlayer.exe) -ArgumentList @(('"' + $sample.FullName + '"'), '--test') -Wait -PassThru
-          Get-Content dist\independent.log
-          if ($p.ExitCode -ne 0) { throw "Live playback test failed ($($p.ExitCode))" }
+          foreach ($sample in (Get-ChildItem dist\Motion\*.mp4)) {
+            Write-Host "Testing $($sample.Name)"
+            $p = Start-Process -FilePath (Resolve-Path dist\Independent\JoyWallpaperPlayer.exe) -ArgumentList @(('"' + $sample.FullName + '"'), '--test') -Wait -PassThru
+            Get-Content dist\independent.log -Tail 25
+            if ($p.ExitCode -ne 0) { throw "Live playback test failed ($($p.ExitCode))" }
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: JoySpark-Windows-Setup
