@@ -1,11 +1,8 @@
 name: JoySpark Windows package
 on:
-  push:
-    paths:
-      - '.github/workflows/windows-package.yml'
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: joyspark-windows-package
   cancel-in-progress: false
@@ -13,7 +10,7 @@ jobs:
   package:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build app
         shell: cmd
         run: build.cmd
@@ -28,20 +25,5 @@ jobs:
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\JoySpark.ico /out:JoySpark-Setup-x64.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /resource:payload.zip,JoySpark.Payload src\JoySparkSetup.cs
           if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed" }
-          $p = Start-Process -FilePath (Join-Path $PWD 'JoySpark-Setup-x64.exe') -ArgumentList '--self-test' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Setup validation failed: $($p.ExitCode)" }
           Get-FileHash JoySpark-Setup-x64.exe -Algorithm SHA256
-      - uses: actions/upload-artifact@v4
-        with:
-          name: JoySpark-Windows-Setup
-          path: JoySpark-Setup-x64.exe
-      - name: Publish Windows setup
-        if: github.ref == 'refs/heads/main'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view v0.2.0 --repo "${{ github.repository }}"
-          if ($LASTEXITCODE -eq 0) { throw 'Version v0.2.0 already exists; preserve the published release.' }
-          gh release create v0.2.0 JoySpark-Setup-x64.exe --target "${{ github.sha }}" --title "JoySpark v0.2.0" --notes "Automatic wallpaper slideshow: choose Static, Live, Mixed or Custom, then set the rotation interval. Custom saves the wallpapers you select. Download JoySpark-Setup-x64.exe and choose Install or Update. Updating keeps your wallpaper library and settings. Alt+W opens JoySpark. No command prompt required." --repo "${{ github.repository }}"
-          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
+      # Security-review build only. No installer is distributed from this workflow.

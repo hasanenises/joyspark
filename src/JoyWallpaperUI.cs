@@ -91,7 +91,9 @@ namespace JoyWallpaper {
    string state=Path.Combine(Root,"independent-state.txt");File.WriteAllText(state,"STARTING");
    Process proc=null;try{
     proc=Process.Start(new ProcessStartInfo(PlayerPath(),"\""+path+"\""){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden});
-    for(int i=0;i<120;i++){
+    // The player permits an 18-second cold start; allow it to report its own diagnosis first.
+    var startupDeadline=Stopwatch.StartNew();
+    while(startupDeadline.Elapsed<TimeSpan.FromSeconds(23)){
      Thread.Sleep(125);string[] lines;try{lines=File.ReadAllLines(state);}catch{continue;}
      if(lines.Length>=3&&lines[2].Trim()==proc.Id.ToString()&&String.Equals(lines[1],path,StringComparison.OrdinalIgnoreCase)){
       if(lines[0].StartsWith("READY ")){File.WriteAllText(OwnerFile,"1");Log("Independent playing "+Path.GetFileName(path));return true;}
@@ -256,17 +258,19 @@ namespace JoyWallpaper {
   }catch(Exception e){error=e.Message;return false;}}
  }
  class Selector:Window {
-  Canvas field;TextBlock caption,indicator,status;Button category,add,manage,slideshowToggle;Border slideshowPanel; Action refreshSlideshow,previewShowCustom,previewSelectSamples;Grid ui;double W,H;int group,selected;int[] last={0,0};bool closing,importing;Entry playing;IDisposable media;Action closed;
+  Canvas field;TextBlock caption,indicator,status;Button category,add,manage,slideshowToggle;Border slideshowPanel; Action refreshSlideshow,previewShowCustom,previewSelectSamples;Grid ui;double W,H;int group,selected;int[] last={0,0};bool closing,importing,applying;Entry playing;IDisposable media;Action closed;
   Brush BrushOf(string s){return (Brush)new BrushConverter().ConvertFromString(s);}
   public Selector(Action end){closed=end;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;Topmost=true;AllowsTransparency=true;Background=Brushes.Transparent;Title="JoySpark";
    Rect r=SystemParameters.WorkArea;Left=r.Left;Top=r.Top;Width=r.Width;Height=r.Height;W=r.Width;H=r.Height;overviewClip=new RectangleGeometry(new Rect(0,0,W,H),16,16);overviewClip.Freeze();fullClip=new RectangleGeometry(new Rect(0,0,W,H));fullClip.Freeze();
    Manager.Load();string current=Manager.Selected();
    for(int g=0;g<2;g++){int at=Manager.Groups[g].FindIndex(e=>String.Equals(e.Path,current,StringComparison.OrdinalIgnoreCase));if(at>=0){group=g;selected=at;last[g]=at;}}
-   ui=new Grid();Content=ui;field=new Canvas{ClipToBounds=true,Background=new RadialGradientBrush(Color.FromArgb(188,38,53,76),Color.FromArgb(210,8,14,24))};ui.Children.Add(field);
+   ui=new Grid();Content=ui;field=new Canvas{ClipToBounds=true,Background=Brushes.Transparent};ui.Children.Add(field);
 
    caption=new TextBlock{Foreground=Brushes.White,FontSize=23,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,H*.105),IsHitTestVisible=false};ui.Children.Add(caption);
    indicator=new TextBlock{Foreground=BrushOf("#b7cce1"),FontSize=12,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,H*.055),IsHitTestVisible=false};ui.Children.Add(indicator);
    status=new TextBlock{Foreground=BrushOf("#ffd69c"),FontSize=13,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,12),IsHitTestVisible=false};ui.Children.Add(status);
+   // Keep status and empty-state text readable over light wallpapers without dimming the desktop.
+   foreach(var label in new[]{caption,indicator,status})label.Effect=new System.Windows.Media.Effects.DropShadowEffect{Color=Colors.Black,ShadowDepth=0,BlurRadius=8,Opacity=.9};
    category=CompactButton(MakeButton("\u2191 Live"));category.VerticalAlignment=VerticalAlignment.Top;category.HorizontalAlignment=HorizontalAlignment.Center;category.Margin=new Thickness(0,12,0,0);category.ToolTip="Switch between static and live wallpapers";category.Click+=(s,e)=>Switch(1-group);ui.Children.Add(category);
    add=CompactButton(StyledButton("+ Add","#facc15","#142031","#facc15",false));add.VerticalAlignment=VerticalAlignment.Top;add.HorizontalAlignment=HorizontalAlignment.Right;add.Margin=new Thickness(0,12,16,0);add.ToolTip="Add wallpaper";add.Click+=(s,e)=>Import();ui.Children.Add(add);
    var toolbarLeft=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(16,12,0,0)};ui.Children.Add(toolbarLeft);
@@ -278,7 +282,7 @@ namespace JoyWallpaper {
    info.Click+=(s,e)=>{slideshowPanel.Visibility=Visibility.Collapsed;helpPanel.Visibility=helpPanel.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;};
    slideshowToggle.Click+=(s,e)=>{helpPanel.Visibility=Visibility.Collapsed;refreshSlideshow();slideshowPanel.Visibility=slideshowPanel.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;};
 
-   PreviewKeyDown+=OnKey;Closing+=(s,e)=>{if(!closing&&!importing){e.Cancel=true;Cancel();}};Deactivated+=(s,e)=>{if(!importing&&!closing)Cancel();};Closed+=(s,e)=>{StopPreview();lock(imageLock){loadClosed=true;imageJobs.Clear();}bitmapCache.Clear();bitmapLru.Clear();foreach(var a in Manager.Groups)foreach(var ent in a){ent.Bitmap=null;ent.Card=null;ent.Content=null;ent.Scale=null;ent.Translate=null;}closed();};
+   PreviewKeyDown+=OnKey;Closing+=(s,e)=>{if(applying){e.Cancel=true;return;}if(!closing&&!importing){e.Cancel=true;Cancel();}};Deactivated+=(s,e)=>{if(!importing&&!closing&&!applying)Cancel();};Closed+=(s,e)=>{StopPreview();lock(imageLock){loadClosed=true;imageJobs.Clear();}bitmapCache.Clear();bitmapLru.Clear();foreach(var a in Manager.Groups)foreach(var ent in a){ent.Bitmap=null;ent.Card=null;ent.Content=null;ent.Scale=null;ent.Translate=null;}closed();};
    Position(false,0);Loaded+=(s,e)=>{Activate();Focus();Dispatcher.BeginInvoke(new Action(()=>Position(true,300)),DispatcherPriority.ApplicationIdle);};
   }
   void CreateSlideshowPanel(){
@@ -660,13 +664,22 @@ namespace JoyWallpaper {
    if(closing||importing)return;importing=true;StopPreview();
    try{CollectionDialog(this,false);RefreshAfterChange();}finally{importing=false;Activate();Focus();SchedulePreview(170);}
   }
-  void OnKey(object s,KeyEventArgs e){if(closing)return;if(slideshowPanel!=null&&slideshowPanel.Visibility==Visibility.Visible){if(e.Key==Key.Escape){slideshowPanel.Visibility=Visibility.Collapsed;e.Handled=true;}return;}switch(e.Key){case Key.Left:Move(-1);break;case Key.Right:Move(1);break;case Key.Up:Switch(1);break;case Key.Down:Switch(0);break;case Key.Enter:Commit();break;case Key.Escape:Cancel();break;case Key.Delete:RemoveCurrent();break;default:return;}e.Handled=true;}
-  void Commit(){if(closing||Count()==0)return;string error;StopPreview();
-   if(!Manager.Apply(Manager.Groups[group][selected],out error)){status.Text=error;StartPreview();return;}
+  void OnKey(object s,KeyEventArgs e){if(applying){e.Handled=true;return;}if(closing)return;if(slideshowPanel!=null&&slideshowPanel.Visibility==Visibility.Visible){if(e.Key==Key.Escape){slideshowPanel.Visibility=Visibility.Collapsed;e.Handled=true;}return;}switch(e.Key){case Key.Left:Move(-1);break;case Key.Right:Move(1);break;case Key.Up:Switch(1);break;case Key.Down:Switch(0);break;case Key.Enter:Commit();break;case Key.Escape:Cancel();break;case Key.Delete:RemoveCurrent();break;default:return;}e.Handled=true;}
+  async void Commit(){if(closing||importing||applying||Count()==0)return;StopPreview();
+   Entry chosen=Manager.Groups[group][selected];applying=true;ui.IsHitTestVisible=false;status.Text="Applying wallpaper…";
+   bool ok=false;string error=null;
+   try{
+    if(chosen.Motion){
+     var result=await System.Threading.Tasks.Task.Run(()=>{string problem;bool resultOk=Manager.Apply(chosen,out problem);return Tuple.Create(resultOk,problem);});
+     ok=result.Item1;error=result.Item2;
+    }else ok=Manager.Apply(chosen,out error);
+   }catch(Exception ex){error=ex.Message;Manager.Log("Apply failed: "+error);}
+   finally{applying=false;ui.IsHitTestVisible=true;}
+   if(!ok){status.Text=String.IsNullOrWhiteSpace(error)?"Wallpaper could not be applied.":error;StartPreview();return;}
    closing=true;status.Text="";Position(false,280);var t=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(320)};t.Tick+=(s,e)=>{t.Stop();Close();};t.Start();
   }
   public void Cancel(){
-   if(closing)return;closing=true;if(settleTimer!=null)settleTimer.Stop();ui.IsHitTestVisible=false;
+   if(closing||applying)return;closing=true;if(settleTimer!=null)settleTimer.Stop();ui.IsHitTestVisible=false;
    var scale=new ScaleTransform(1,1);ui.RenderTransformOrigin=new Point(.5,.5);ui.RenderTransform=scale;
    var ease=new CubicEase{EasingMode=EasingMode.EaseOut};var fade=new DoubleAnimation(ui.Opacity,0,TimeSpan.FromMilliseconds(230)){EasingFunction=ease};
    var shrink=new DoubleAnimation(1,.965,TimeSpan.FromMilliseconds(230)){EasingFunction=ease};scale.BeginAnimation(ScaleTransform.ScaleXProperty,shrink);scale.BeginAnimation(ScaleTransform.ScaleYProperty,shrink);

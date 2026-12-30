@@ -14,4 +14,8 @@ dist\SlideshowTests.exe
 if errorlevel 1 exit /b 1
 start "" /wait dist\JoyWallpaperUI.exe --slideshow-check
 if errorlevel 1 exit /b 1
+"%FX%\csc.exe" /nologo /target:exe /platform:x64 /main:SetupSecurityTests /out:dist\SetupSecurityTests.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll src\JoySparkSetup.cs tests\SetupSecurityTests.cs
+if errorlevel 1 exit /b 1
+dist\SetupSecurityTests.exe
+if errorlevel 1 exit /b 1
 endlocal
