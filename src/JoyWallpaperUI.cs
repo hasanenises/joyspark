@@ -91,7 +91,9 @@ namespace JoyWallpaper {
    string state=Path.Combine(Root,"independent-state.txt");File.WriteAllText(state,"STARTING");
    Process proc=null;try{
     proc=Process.Start(new ProcessStartInfo(PlayerPath(),"\""+path+"\""){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden});
-    for(int i=0;i<120;i++){
+    // The player permits an 18-second cold start; allow it to report its own diagnosis first.
+    var startupDeadline=Stopwatch.StartNew();
+    while(startupDeadline.Elapsed<TimeSpan.FromSeconds(23)){
      Thread.Sleep(125);string[] lines;try{lines=File.ReadAllLines(state);}catch{continue;}
      if(lines.Length>=3&&lines[2].Trim()==proc.Id.ToString()&&String.Equals(lines[1],path,StringComparison.OrdinalIgnoreCase)){
       if(lines[0].StartsWith("READY ")){File.WriteAllText(OwnerFile,"1");Log("Independent playing "+Path.GetFileName(path));return true;}
