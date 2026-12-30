@@ -1,84 +1,28 @@
 name: JoySpark Windows package
 on:
-  workflow_dispatch:
   push:
     branches: [build/joyspark-0.2.0-7e0d91a]
     paths: ['.github/workflows/windows-package.yml']
 permissions:
-  contents: read
-concurrency:
-  group: joyspark-windows-package
-  cancel-in-progress: false
+  actions: read
+  contents: write
 jobs:
-  package:
-    runs-on: windows-latest
+  stage:
+    runs-on: ubuntu-latest
+    if: github.repository == 'hasanenises/joyspark'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: 760c920ab2d9718397164c85078460bcb4db216d
-          persist-credentials: false
-      - name: Build app
-        shell: cmd
-        run: build.cmd
-      - name: Verify application
-        shell: cmd
-        run: call test.cmd
-      - name: Bundle setup
-        shell: pwsh
+      - name: Stage only the tested installer on the existing v0.2.0 draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: hasanenises/joyspark
+          SHA256: '58188c6145d26a2c4d68a86843e47e688afb987217d09ba887024f472d04e1ca'
         run: |
-          $ErrorActionPreference = 'Stop'
-          Compress-Archive -Path dist\JoyWallpaperTrigger.exe,dist\JoyWallpaperUI.exe,dist\Static,dist\Motion,dist\Thumbs,dist\Independent -DestinationPath payload.zip
-          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\JoySpark.ico /out:JoySpark-Setup-x64.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /resource:payload.zip,JoySpark.Payload src\JoySparkSetup.cs
-          if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed" }
-          Get-FileHash JoySpark-Setup-x64.exe -Algorithm SHA256
-      - name: Check the setup and payload with Microsoft Defender when available
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $defender = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
-          $service = Get-Service WinDefend -ErrorAction SilentlyContinue
-          if (!(Test-Path $defender) -or $service.Status -ne 'Running') {
-            Write-Warning 'No running Defender service on this VM. Scan the output separately before publication.'
-            exit 0
-          }
-          Get-MpComputerStatus | Format-List AMEngineVersion,AntivirusSignatureVersion,AntivirusSignatureLastUpdated
-          $scanDir = Join-Path $env:USERPROFILE 'Downloads\JoySpark-Review'
-          New-Item -ItemType Directory -Path $scanDir | Out-Null
-          Copy-Item JoySpark-Setup-x64.exe,dist -Destination $scanDir -Recurse
-          & $defender -Scan -ScanType 3 -File $scanDir
-          if ($LASTEXITCODE -ne 0) { throw 'Defender check failed' }
-          if ((Get-FileHash "$scanDir\JoySpark-Setup-x64.exe").Hash -ne (Get-FileHash JoySpark-Setup-x64.exe).Hash) { throw 'Setup hash mismatch' }
-          if (Get-MpThreatDetection) { throw 'Defender reported a detection' }
-      - name: Test installation, updating, settings retention, shortcuts and image loading
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($file in 'JoySpark-Setup-x64.exe','dist\JoyWallpaperUI.exe') {
-            $p = Start-Process -FilePath (Join-Path $PWD $file) -ArgumentList '--self-test' -Wait -PassThru
-            if ($p.ExitCode -ne 0) { throw "$file self-test failed ($($p.ExitCode))" }
-          }
-          Get-Content dist\self-test.txt
-          if ((Get-Content dist\self-test.txt -Raw) -notmatch 'images=5 motion=3\s+PASS') { throw 'Sample check failed' }
-          Get-FileHash JoySpark-Setup-x64.exe -Algorithm SHA256 | Format-List
-      - name: Test live playback if a Windows desktop is available
-        shell: pwsh
-        timeout-minutes: 2
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (!(Get-Process explorer -ErrorAction SilentlyContinue)) {
-            Write-Warning 'Windows Explorer is unavailable on this runner.'
-            exit 0
-          }
-          foreach ($sample in (Get-ChildItem dist\Motion\*.mp4)) {
-            Write-Host "Testing $($sample.Name)"
-            $p = Start-Process -FilePath (Resolve-Path dist\Independent\JoyWallpaperPlayer.exe) -ArgumentList @(('"' + $sample.FullName + '"'), '--test') -Wait -PassThru
-            Get-Content dist\independent.log -Tail 25
-            if ($p.ExitCode -ne 0) { throw "Live playback test failed ($($p.ExitCode))" }
-          }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: JoySpark-Windows-Setup
-          path: JoySpark-Setup-x64.exe
-          if-no-files-found: error
-          retention-days: 1
+          set -euo pipefail
+          release=repos/hasanenises/joyspark/releases/502800995
+          gh api "$release" | jq -e '.draft and .tag_name=="v0.2.0" and (.assets|length)==1 and .assets[0].id==966623193'
+          gh run view 52701592130 --json headSha,conclusion | jq -e '.conclusion=="success" and .headSha=="19d1e24a22ca3c38abdb1a5801d665148d31b90b"'
+          gh run download 52701592130 --name JoySpark-Windows-Setup
+          echo "$SHA256  JoySpark-Setup-x64.exe" | sha256sum --check
+          mv JoySpark-Setup-x64.exe JoySpark-Setup-x64-760c920.exe
+          gh release upload v0.2.0 JoySpark-Setup-x64-760c920.exe
+          gh api "$release" | jq -e --arg sha "sha256:$SHA256" '.draft and any(.assets[]; .name=="JoySpark-Setup-x64-760c920.exe" and .state=="uploaded" and .digest==$sha)'
