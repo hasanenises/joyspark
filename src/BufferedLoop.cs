@@ -54,8 +54,11 @@ namespace JoyWallpaper {
   }
   List<Frame> DecodeCache(MfFrames mf,long budget){
    var list=new List<Frame>();var raw=new byte[mf.FrameBytes];long first=0,last=-1;int size=checked(width*height*3);long ts,d;
+   var cacheWarmup=Stopwatch.StartNew();
    while(!disposed&&!cancelDecode&&mf.Read(raw,out ts,out d)){
-    if((list.Count+1L)*size>budget||list.Count>=1200){list.Clear();return null;}
+    // Avoid decoding an entire video before showing it on slow systems. The ordinary
+    // frame ring uses the same decoder, dimensions, and frame timestamps.
+    if(cacheWarmup.ElapsedMilliseconds>=750||(list.Count+1L)*size>budget||list.Count>=1200){list.Clear();return null;}
     if(list.Count==0)first=ts;long local=ts-first;if(local<=last)local=last+mf.FrameTicks;
     var b=new byte[size];for(int i=0,j=0;i<raw.Length;i+=4,j+=3){b[j]=raw[i];b[j+1]=raw[i+1];b[j+2]=raw[i+2];}
     list.Add(new Frame{Data=b,Due=local,Local=local,Duration=d});last=local;
