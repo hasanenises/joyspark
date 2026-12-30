@@ -75,9 +75,9 @@ namespace JoyWallpaper {
    if(icons==IntPtr.Zero)return true;
    uint pid=ShellPid(parent);
    if(pid==0||GetParent(icons)!=parent||!Owned(icons,pid)||GetParent(own)!=parent)return false;
-   if(!SetLayeredWindowAttributes(own,0,255,2))return false;
+   if(!SetLayeredWindowAttributes(own,0,255,2))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Could not set wallpaper opacity (style 0x"+WindowStyle(own,-20).ToString("X")+").");
    // Position only our own window beneath the icons; do not move or hide Explorer windows.
-   if(!SetWindowPos(own,icons,0,0,0,0,0x0001|0x0002|0x0010))return false;
+   if(!SetWindowPos(own,icons,0,0,0,0,0x0001|0x0002|0x0010))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Could not position the wallpaper window.");
    return GetWindow(icons,2)==own;
   }
   public static IntPtr EnsureHost(out IntPtr icons){
@@ -115,7 +115,8 @@ namespace JoyWallpaper {
    int extendedStyle=0x080000A0|(icons!=IntPtr.Zero?0x00080000:0);
    var param=new HwndSourceParameters("JoyWallpaper Independent"){ParentWindow=parent,PositionX=0,PositionY=0,Width=w,Height=h,WindowStyle=unchecked((int)0x50000000),ExtendedWindowStyle=extendedStyle};
    window=new HwndSource(param);grid=new Grid{Background=Brushes.Black};window.RootVisual=grid;
-   if(ShellSurface.GetParent(window.Handle)!=parent||!ShellSurface.IsWindowVisible(window.Handle)||!ShellSurface.PlaceOwnSurface(window.Handle,parent,icons)){State("ERROR Desktop background surface could not be placed below the icons.");Close();return 3;}
+   if(ShellSurface.GetParent(window.Handle)!=parent||!ShellSurface.IsWindowVisible(window.Handle)){State("ERROR Desktop background surface not attached");Close();return 3;}
+   if(!ShellSurface.PlaceOwnSurface(window.Handle,parent,icons)){State("ERROR Desktop background surface could not be placed below the icons.");Close();return 3;}
    Log(icons==IntPtr.Zero?"Classic desktop layout":"Raised desktop layout");
    Log("Child "+window.Handle+" parent "+parent+" size "+w+"x"+h);
    app.Dispatcher.BeginInvoke(new Action(()=>{if(Directory.Exists(selected)){var e=LivelyProjects.ReadProject(selected);if(String.IsNullOrWhiteSpace(e.PreviewPath))StartWeb(selected,null);else StartMedia(e.PreviewPath);}else StartMedia(selected);}),DispatcherPriority.ApplicationIdle);
