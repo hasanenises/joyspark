@@ -15,7 +15,7 @@ using System.Security.Cryptography;
 
 internal static class JoySparkSetup {
     // Bump this version to match the approved vMAJOR.MINOR.PATCH release tag.
-    internal const string CurrentVersion="0.2.0";
+    internal const string CurrentVersion="0.2.1";
     const string Payload = "JoySpark.Payload";
     static readonly string[] Required = { "JoyWallpaperTrigger.exe", "JoyWallpaperUI.exe", @"Independent\JoyWallpaperPlayer.exe", @"Independent\Microsoft.Web.WebView2.Core.dll", @"Independent\Microsoft.Web.WebView2.Wpf.dll", @"Independent\WebView2Loader.dll" };
     static readonly string[] Samples = {"Static","Motion","Thumbs"};
