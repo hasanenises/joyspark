@@ -23,7 +23,7 @@ No command prompt, administrator rights, account or subscription required. JoySp
 
 JoySpark includes five static and three silent live wallpapers. Add your own using **+ Add**.
 
-> For Windows PCs. Some web/GIF wallpapers require Microsoft Edge WebView2 Runtime.
+> Designed for Windows 10 and Windows 11 (x64) with .NET Framework 4.8. Some web/GIF wallpapers require Microsoft Edge WebView2 Runtime. Actual playback depends on your graphics hardware and codecs.
 
 ## Controls
 
@@ -42,7 +42,7 @@ JoySpark includes five static and three silent live wallpapers. Add your own usi
 ## Features
 
 ### Animated carousel
-Browse static and live wallpapers in a fluid, keyboard-friendly carousel using arrow keys or WASD. Hover over either side of the selected card to reveal a compact navigation arrow; click to move to the previous or next wallpaper.
+Browse static and live wallpapers in a fluid, keyboard-friendly carousel using arrow keys or WASD. Hover in the space just outside either edge of the selected card to reveal a small circular navigation arrow with a smooth fade; click to move to the previous or next wallpaper.
 
 ### Automatic slideshow
 Let JoySpark rotate your wallpapers every 1, 5, 10, 15, 30 or 60 minutes. Choose Static, Live, Mixed or Custom. Scroll through your own wallpapers in Custom, select the ones you want, and save. Turn the slideshow off any time.

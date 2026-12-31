@@ -270,6 +270,11 @@ namespace JoyWallpaper {
    }
   }
   internal static int Wrap(int index,int count,int delta){return count<=0?0:(index+delta+count)%count;}
+  internal const int BrowseMs=230, CategoryMs=270;
+  // The center card uses 90% of the work area, leaving a 5% gutter on each side.
+  internal const double CenterScale=.90;
+  internal static double Gutter(double width){return Math.Max(0,width*(1-CenterScale)/2);}
+  internal static double ArrowSize(double width){return Math.Max(0,Math.Min(36,Gutter(width)-8));}
   internal static bool CanBrowse(bool overview,int count){return overview&&count>1;}
   internal static bool SelfTest(){
    return ForKey(Key.A)==ForKey(Key.Left)&&ForKey(Key.D)==ForKey(Key.Right)
@@ -278,11 +283,12 @@ namespace JoyWallpaper {
     &&ForKey(Key.W)==NavigationAction.Live&&ForKey(Key.S)==NavigationAction.Static
     &&ForKey(Key.Enter)==NavigationAction.None&&ForKey(Key.Escape)==NavigationAction.None
     &&Wrap(0,3,-1)==2&&Wrap(2,3,1)==0&&Wrap(0,0,1)==0&&Wrap(0,1,1)==0
-    &&CanBrowse(true,2)&&!CanBrowse(true,1)&&!CanBrowse(true,0)&&!CanBrowse(false,3);
+    &&CanBrowse(true,2)&&!CanBrowse(true,1)&&!CanBrowse(true,0)&&!CanBrowse(false,3)
+    &&Math.Abs(Gutter(1366)-68.3)<.01&&ArrowSize(640)<=Gutter(640)&&ArrowSize(800)<=Gutter(800)&&ArrowSize(1920)<=Gutter(1920)&&ArrowSize(1366)==36;
   }
  }
  class Selector:Window {
-  Canvas field;TextBlock caption,indicator,status;Button category,add,manage,slideshowToggle,previousNav,nextNav;Border slideshowPanel; Action refreshSlideshow,previewShowCustom,previewSelectSamples;Grid ui;double W,H;int group,selected;int[] last={0,0};bool closing,importing,applying;Entry playing;IDisposable media;Action closed;
+  Canvas field;TextBlock caption,indicator,status;Button category,add,manage,slideshowToggle;Grid previousNav,nextNav;Border slideshowPanel; Action refreshSlideshow,previewShowCustom,previewSelectSamples;Grid ui;double W,H;int group,selected;int[] last={0,0};bool closing,importing,applying;Entry playing;IDisposable media;Action closed;
   Brush BrushOf(string s){return (Brush)new BrushConverter().ConvertFromString(s);}
   public Selector(Action end){closed=end;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;Topmost=true;AllowsTransparency=true;Background=Brushes.Transparent;Title="JoySpark";
    Rect r=SystemParameters.WorkArea;Left=r.Left;Top=r.Top;Width=r.Width;Height=r.Height;W=r.Width;H=r.Height;overviewClip=new RectangleGeometry(new Rect(0,0,W,H),16,16);overviewClip.Freeze();fullClip=new RectangleGeometry(new Rect(0,0,W,H));fullClip.Freeze();
@@ -394,6 +400,15 @@ namespace JoyWallpaper {
    renderSlideshowImage(Path.Combine(directory,"01-Slideshow.png"));
    previewShowCustom();previewSelectSamples();renderSlideshowImage(Path.Combine(directory,"02-Custom.png"));
   }
+  public void SaveNavigationPreviewImages(string directory){
+   Directory.CreateDirectory(directory);Position(true,0);StopPreview();
+   foreach(var entry in realized.ToArray())if(entry.Content!=null&&!String.IsNullOrEmpty(entry.Thumb)&&File.Exists(entry.Thumb)){
+    try{SetCardBitmap(entry,Manager.LoadImage(entry.Thumb,(int)Math.Min(W,1240)));}catch{}
+   }
+   FadeNavigation(previousNav,false,0);FadeNavigation(nextNav,false,0);
+   renderSlideshowImage(Path.Combine(directory,"01-Default.png"));
+   if(Count()>1){FadeNavigation(previousNav,true,0);FadeNavigation(nextNav,true,0);renderSlideshowImage(Path.Combine(directory,"02-Hover-controls.png"));}
+  }
   void renderSlideshowImage(string path){
    int width=Math.Max(800,(int)W),height=Math.Max(600,(int)H);ui.Measure(new Size(width,height));ui.Arrange(new Rect(0,0,width,height));ui.UpdateLayout();
    var layer=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);layer.Render(ui);
@@ -405,25 +420,52 @@ namespace JoyWallpaper {
    var full=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);full.Render(drawing);
    var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(full));using(var f=File.Create(path))encoder.Save(f);
   }
-  Button CreateNavigationArrow(int delta){
-   var arrow=StyledButton(delta<0?"\u2039":"\u203A","#d9223449","#eff6ff","#92a7bd",false);
-   arrow.Width=38;arrow.Height=38;arrow.MinHeight=0;arrow.FontSize=27;arrow.Padding=new Thickness(0);
-   arrow.HorizontalAlignment=delta<0?HorizontalAlignment.Left:HorizontalAlignment.Right;
-   arrow.VerticalAlignment=VerticalAlignment.Center;
-   double inset=Math.Max(12,W*.05+8);arrow.Margin=delta<0?new Thickness(inset,H*.054,0,0):new Thickness(0,H*.054,inset,0);
-   arrow.Opacity=0;arrow.Visibility=Visibility.Collapsed;
+  Grid CreateNavigationArrow(int delta){
+   double gutter=SelectorNavigation.Gutter(W),size=SelectorNavigation.ArrowSize(W);
+   // A stationary hover target sits entirely outside the selected card, even at scaled DPI.
+   var zone=new Grid{Width=gutter,Height=Math.Max(64,size+22),Background=Brushes.Transparent,
+    HorizontalAlignment=delta<0?HorizontalAlignment.Left:HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center,
+    Margin=new Thickness(0,H*.054,0,0),Visibility=Visibility.Collapsed,IsHitTestVisible=false};
+   var arrow=new Button{Width=size,Height=size,MinHeight=0,MinWidth=0,Padding=new Thickness(0),
+    HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Focusable=false,Cursor=Cursors.Hand,
+    Background=BrushOf("#b51b2938"),BorderBrush=BrushOf("#6990a5c0"),BorderThickness=new Thickness(.8),Opacity=0,
+    RenderTransformOrigin=new Point(.5,.5),RenderTransform=new ScaleTransform(.88,.88)};
+   arrow.Content=new System.Windows.Shapes.Path{Data=Geometry.Parse(delta<0?"M 9,2 L 3,8 L 9,14":"M 3,2 L 9,8 L 3,14"),
+    Stroke=BrushOf("#edf4ff"),StrokeThickness=2.0,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,
+    StrokeLineJoin=PenLineJoin.Round,Stretch=Stretch.Uniform,Width=Math.Min(10,size*.29),Height=Math.Min(16,size*.46),IsHitTestVisible=false};
+   var tpl=new ControlTemplate(typeof(Button));var frame=new FrameworkElementFactory(typeof(Border));frame.Name="NavFrame";
+   frame.SetValue(Border.CornerRadiusProperty,new CornerRadius(size/2));
+   frame.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=System.Windows.Data.RelativeSource.TemplatedParent});
+   frame.SetBinding(Border.BorderBrushProperty,new System.Windows.Data.Binding("BorderBrush"){RelativeSource=System.Windows.Data.RelativeSource.TemplatedParent});
+   frame.SetBinding(Border.BorderThicknessProperty,new System.Windows.Data.Binding("BorderThickness"){RelativeSource=System.Windows.Data.RelativeSource.TemplatedParent});
+   var glyph=new FrameworkElementFactory(typeof(ContentPresenter));glyph.SetValue(ContentPresenter.ContentSourceProperty,"Content");
+   glyph.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);glyph.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
+   frame.AppendChild(glyph);tpl.VisualTree=frame;
+   var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};
+   hover.Setters.Add(new Setter(Border.BackgroundProperty,BrushOf("#d9243549"),"NavFrame"));hover.Setters.Add(new Setter(Border.BorderBrushProperty,BrushOf("#a7bacce0"),"NavFrame"));tpl.Triggers.Add(hover);
+   var pressed=new Trigger{Property=Button.IsPressedProperty,Value=true};
+   pressed.Setters.Add(new Setter(Border.BackgroundProperty,BrushOf("#e632455d"),"NavFrame"));pressed.Setters.Add(new Setter(Border.BorderBrushProperty,BrushOf("#facc15"),"NavFrame"));tpl.Triggers.Add(pressed);
+   arrow.Template=tpl;zone.Children.Add(arrow);
    arrow.ToolTip=delta<0?"Previous wallpaper (Left / A)":"Next wallpaper (Right / D)";
    System.Windows.Automation.AutomationProperties.SetName(arrow,delta<0?"Previous wallpaper":"Next wallpaper");
-   arrow.MouseEnter+=(s,e)=>{if(arrow.IsVisible)arrow.Opacity=1;};
-   arrow.MouseLeave+=(s,e)=>arrow.Opacity=0;
+   zone.MouseEnter+=(s,e)=>{if(zone.IsVisible)FadeNavigation(zone,true,150);};
+   zone.MouseLeave+=(s,e)=>FadeNavigation(zone,false,190);
    arrow.Click+=(s,e)=>{e.Handled=true;if(!closing&&!importing&&!applying)Move(delta);};
-   Panel.SetZIndex(arrow,40);return arrow;
+   Panel.SetZIndex(zone,40);return zone;
+  }
+  void FadeNavigation(Grid zone,bool show,int ms){
+   var arrow=(Button)zone.Children[0];var scale=(ScaleTransform)arrow.RenderTransform;
+   Animate(arrow,OpacityProperty,show?1:0,ms);
+   Animate(scale,ScaleTransform.ScaleXProperty,show?1:.88,ms);Animate(scale,ScaleTransform.ScaleYProperty,show?1:.88,ms);
   }
   void UpdateNavigationArrows(bool overview){
    bool show=SelectorNavigation.CanBrowse(overview,Count());
-   foreach(var arrow in new[]{previousNav,nextNav}){
-    arrow.Visibility=show?Visibility.Visible:Visibility.Collapsed;
-    arrow.IsHitTestVisible=show;arrow.Opacity=show&&arrow.IsMouseOver?1:0;
+   foreach(var zone in new[]{previousNav,nextNav}){
+    bool wasVisible=zone.Visibility==Visibility.Visible;zone.IsHitTestVisible=show;
+    if(show){
+     zone.Visibility=Visibility.Visible;
+     if(!wasVisible)FadeNavigation(zone,zone.IsMouseOver,0);
+    }else{FadeNavigation(zone,false,0);zone.Visibility=Visibility.Collapsed;}
    }
   }
   Button CompactButton(Button b){b.MinHeight=32;b.Height=32;b.FontSize=12;b.Padding=new Thickness(10,4,10,4);return b;}
@@ -514,7 +556,7 @@ namespace JoyWallpaper {
    else if(renderedGroup<0&&Count()>0&&Object.ReferenceEquals(e,Manager.Groups[group][selected])&&!String.IsNullOrEmpty(e.Thumb)&&File.Exists(e.Thumb)){
     try{var img=Manager.LoadImage(e.Thumb,e.Motion?480:(int)Math.Min(W,1240));CacheBitmap(e.Thumb,img);SetCardBitmap(e,img);}catch{}
    }
-   border.MouseLeftButtonUp+=(s,args)=>{if(closing)return;int g=e.Motion?1:0;if(g!=group)return;int i=Manager.Groups[g].IndexOf(e);if(i<0)return;if(i==selected)Commit();else{selected=i;Position(true,170);}};
+   border.MouseLeftButtonUp+=(s,args)=>{if(closing)return;int g=e.Motion?1:0;if(g!=group)return;int i=Manager.Groups[g].IndexOf(e);if(i<0)return;if(i==selected)Commit();else{selected=i;Position(true,SelectorNavigation.BrowseMs);}};
   }
 
   int Count(){return Manager.Groups[group].Count;}
@@ -528,7 +570,7 @@ namespace JoyWallpaper {
    for(int g=0;g<2;g++){var list=Manager.Groups[g];for(int i=0;i<list.Count;i++){var e=list[i];if(e.Card==null)continue;int d=Slot(i,list.Count,last[g]),n=Math.Abs(d);bool active=g==group;
     double x=active&&overview?Math.Sign(d)*(n==1?.445:n>=2?.68:0)*W:d*.16*W;
     double y=active?(overview?H*.027:0):(g==1?-H:H);
-    double scale=active&&overview?(n==0?.90:n==1?.54:.36):active&&i==selected?1:.74;
+    double scale=active&&overview?(n==0?SelectorNavigation.CenterScale:n==1?.54:.36):active&&i==selected?1:.74;
     double opacity=active&&overview?(n==0?1:n==1?.78:0):active&&i==selected?1:0;
     int z=(active?30:0)-n;if(Panel.GetZIndex(e.Card)!=z)Panel.SetZIndex(e.Card,z);e.Card.IsHitTestVisible=active&&overview&&n<=1;if(RenderOptions.GetBitmapScalingMode(e.Card)!=BitmapScalingMode.LowQuality)RenderOptions.SetBitmapScalingMode(e.Card,BitmapScalingMode.LowQuality);
     var clip=overview?overviewClip:fullClip;if(!Object.ReferenceEquals(e.Card.Clip,clip))e.Card.Clip=clip;
@@ -564,8 +606,8 @@ namespace JoyWallpaper {
    media=runner;runner.Start();
   }
   void StopPreview(){if(settleTimer!=null)settleTimer.Stop();if(media!=null){media.Dispose();media=null;}playing=null;}
-  void Switch(int next){if(closing||next==group)return;last[group]=selected;group=next;selected=Math.Min(last[group],Math.Max(0,Count()-1));status.Text="";Position(true,230);}
-  void Move(int delta){if(closing||Count()==0)return;selected=SelectorNavigation.Wrap(selected,Count(),delta);status.Text="";Position(true,170);}
+  void Switch(int next){if(closing||next==group)return;last[group]=selected;group=next;selected=Math.Min(last[group],Math.Max(0,Count()-1));status.Text="";Position(true,SelectorNavigation.CategoryMs);}
+  void Move(int delta){if(closing||Count()==0)return;selected=SelectorNavigation.Wrap(selected,Count(),delta);status.Text="";Position(true,SelectorNavigation.BrowseMs);}
   void Import(){if(closing||importing)return;importing=true;StopPreview();
    var d=new Win32.OpenFileDialog{Title="JoySpark - choose an image, video, GIF or ZIP",Filter="Wallpapers|*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.mp4;*.wmv;*.m4v;*.webm;*.gif;*.mov;*.mkv;*.avi;*.mpeg;*.mpg;*.m2ts;*.ogv;*.ts;*.zip",Multiselect=true};
    try{if(d.ShowDialog(this)==true){int ok=0;string error=null;foreach(string f in d.FileNames){Entry e;int g;string err;if(Manager.Import(f,out g,out e,out err)){group=g;selected=Manager.Groups[g].Count-1;ok++;}else error=err;}Position(true,200);status.Text=ok+" file(s) added"+(error==null?"":" · "+error);}}
@@ -751,6 +793,7 @@ namespace JoyWallpaper {
     if(args.Length>=2&&args[0]=="--auto-cycle"){Environment.ExitCode=Manager.AutoCycle(args[1])?0:2;return;}
     if(args.Contains("--navigation-check")){Environment.ExitCode=SelectorNavigation.SelfTest()?0:1;return;}
     if(args.Contains("--slideshow-check")){Environment.ExitCode=Manager.SlideshowCount("static")>0&&Manager.SlideshowCount("live")>0?0:1;return;}
+    if(args.Length>=2&&args[0]=="--navigation-preview-images"){try{app=new System.Windows.Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};var demo=new Selector(()=>{});demo.SaveNavigationPreviewImages(args[1]);Environment.ExitCode=0;}catch(Exception e){Manager.Log("Navigation preview: "+e.ToString());Environment.ExitCode=1;}return;}
     if(args.Length>=2&&args[0]=="--slideshow-preview-images"){try{app=new System.Windows.Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};var demo=new Selector(()=>{});demo.SaveSlideshowPreviewImages(args[1]);Environment.ExitCode=0;}catch(Exception e){Manager.Log("Preview capture: "+e.ToString());Environment.ExitCode=1;}return;}
     if(args.Contains("--restore")){Manager.Restore();return;}
     if(args.Contains("--stop-motion")){Manager.StopMotor();return;}
