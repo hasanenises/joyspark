@@ -257,14 +257,39 @@ namespace JoyWallpaper {
    entry=new Entry{Path=dst,Name=Display(dst),Motion=video,Thumb=video?Path.Combine(Root,"Thumbs",Path.GetFileNameWithoutExtension(dst)+".jpg"):dst};Groups[group].Add(entry);return true;
   }catch(Exception e){error=e.Message;return false;}}
  }
+ // A single mapping keeps pointer and keyboard navigation consistent.
+ enum NavigationAction { None, Previous, Next, Live, Static }
+ static class SelectorNavigation {
+  internal static NavigationAction ForKey(Key key) {
+   switch(key) {
+    case Key.Left: case Key.A: return NavigationAction.Previous;
+    case Key.Right: case Key.D: return NavigationAction.Next;
+    case Key.Up: case Key.W: return NavigationAction.Live;
+    case Key.Down: case Key.S: return NavigationAction.Static;
+    default: return NavigationAction.None;
+   }
+  }
+  internal static int Wrap(int index,int count,int delta){return count<=0?0:(index+delta+count)%count;}
+  internal static bool CanBrowse(bool overview,int count){return overview&&count>1;}
+  internal static bool SelfTest(){
+   return ForKey(Key.A)==ForKey(Key.Left)&&ForKey(Key.D)==ForKey(Key.Right)
+    &&ForKey(Key.W)==ForKey(Key.Up)&&ForKey(Key.S)==ForKey(Key.Down)
+    &&ForKey(Key.A)==NavigationAction.Previous&&ForKey(Key.D)==NavigationAction.Next
+    &&ForKey(Key.W)==NavigationAction.Live&&ForKey(Key.S)==NavigationAction.Static
+    &&ForKey(Key.Enter)==NavigationAction.None&&ForKey(Key.Escape)==NavigationAction.None
+    &&Wrap(0,3,-1)==2&&Wrap(2,3,1)==0&&Wrap(0,0,1)==0&&Wrap(0,1,1)==0
+    &&CanBrowse(true,2)&&!CanBrowse(true,1)&&!CanBrowse(true,0)&&!CanBrowse(false,3);
+  }
+ }
  class Selector:Window {
-  Canvas field;TextBlock caption,indicator,status;Button category,add,manage,slideshowToggle;Border slideshowPanel; Action refreshSlideshow,previewShowCustom,previewSelectSamples;Grid ui;double W,H;int group,selected;int[] last={0,0};bool closing,importing,applying;Entry playing;IDisposable media;Action closed;
+  Canvas field;TextBlock caption,indicator,status;Button category,add,manage,slideshowToggle,previousNav,nextNav;Border slideshowPanel; Action refreshSlideshow,previewShowCustom,previewSelectSamples;Grid ui;double W,H;int group,selected;int[] last={0,0};bool closing,importing,applying;Entry playing;IDisposable media;Action closed;
   Brush BrushOf(string s){return (Brush)new BrushConverter().ConvertFromString(s);}
   public Selector(Action end){closed=end;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;Topmost=true;AllowsTransparency=true;Background=Brushes.Transparent;Title="JoySpark";
    Rect r=SystemParameters.WorkArea;Left=r.Left;Top=r.Top;Width=r.Width;Height=r.Height;W=r.Width;H=r.Height;overviewClip=new RectangleGeometry(new Rect(0,0,W,H),16,16);overviewClip.Freeze();fullClip=new RectangleGeometry(new Rect(0,0,W,H));fullClip.Freeze();
    Manager.Load();string current=Manager.Selected();
    for(int g=0;g<2;g++){int at=Manager.Groups[g].FindIndex(e=>String.Equals(e.Path,current,StringComparison.OrdinalIgnoreCase));if(at>=0){group=g;selected=at;last[g]=at;}}
    ui=new Grid();Content=ui;field=new Canvas{ClipToBounds=true,Background=Brushes.Transparent};ui.Children.Add(field);
+   previousNav=CreateNavigationArrow(-1);nextNav=CreateNavigationArrow(1);ui.Children.Add(previousNav);ui.Children.Add(nextNav);
 
    caption=new TextBlock{Foreground=Brushes.White,FontSize=23,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,H*.105),IsHitTestVisible=false};ui.Children.Add(caption);
    indicator=new TextBlock{Foreground=BrushOf("#b7cce1"),FontSize=12,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,H*.055),IsHitTestVisible=false};ui.Children.Add(indicator);
@@ -278,7 +303,7 @@ namespace JoyWallpaper {
    slideshowToggle=CompactButton(MakeButton("Slideshow"));slideshowToggle.Margin=new Thickness(7,0,0,0);slideshowToggle.ToolTip="Automatic wallpaper rotation";toolbarLeft.Children.Add(slideshowToggle);CreateSlideshowPanel();
    info=CompactButton(MakeButton("\u24d8"));info.Width=32;info.Padding=new Thickness(0);info.FontSize=16;info.Margin=new Thickness(7,0,0,0);info.ToolTip="JoySpark controls";System.Windows.Automation.AutomationProperties.SetName(info,"Controls");toolbarLeft.Children.Add(info);
    helpPanel=new Border{Background=BrushOf("#f0162334"),BorderBrush=BrushOf("#7388a1"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),Padding=new Thickness(16,13,16,13),Width=322,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(16,50,0,0),Visibility=Visibility.Collapsed};
-   var hints=new StackPanel();hints.Children.Add(MenuText("CONTROLS",12,"#facc15",true));foreach(string line in new[]{"Alt + W (default)     Change in tray menu","\u2190  \u2192     Browse wallpapers","\u2191  \u2193     Switch static / live","Enter     Apply selected wallpaper","Esc     Cancel","Delete     Remove selected copy"}){var hint=MenuText(line,13,"#e4edf8");hint.Margin=new Thickness(0,8,0,0);hints.Children.Add(hint);}helpPanel.Child=hints;Panel.SetZIndex(helpPanel,100);ui.Children.Add(helpPanel);
+   var hints=new StackPanel();hints.Children.Add(MenuText("CONTROLS",12,"#facc15",true));foreach(string line in new[]{"Alt + W (default)     Change in tray menu","\u2190 / A   \u2192 / D     Browse wallpapers","\u2191 / W   \u2193 / S     Switch static / live","Mouse     Hover over card sides for arrows","Enter     Apply selected wallpaper","Esc     Cancel","Delete     Remove selected copy"}){var hint=MenuText(line,13,"#e4edf8");hint.Margin=new Thickness(0,8,0,0);hints.Children.Add(hint);}helpPanel.Child=hints;Panel.SetZIndex(helpPanel,100);ui.Children.Add(helpPanel);
    info.Click+=(s,e)=>{slideshowPanel.Visibility=Visibility.Collapsed;helpPanel.Visibility=helpPanel.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;};
    slideshowToggle.Click+=(s,e)=>{helpPanel.Visibility=Visibility.Collapsed;refreshSlideshow();slideshowPanel.Visibility=slideshowPanel.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;};
 
@@ -379,6 +404,27 @@ namespace JoyWallpaper {
    }
    var full=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);full.Render(drawing);
    var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(full));using(var f=File.Create(path))encoder.Save(f);
+  }
+  Button CreateNavigationArrow(int delta){
+   var arrow=StyledButton(delta<0?"\u2039":"\u203A","#d9223449","#eff6ff","#92a7bd",false);
+   arrow.Width=38;arrow.Height=38;arrow.MinHeight=0;arrow.FontSize=27;arrow.Padding=new Thickness(0);
+   arrow.HorizontalAlignment=delta<0?HorizontalAlignment.Left:HorizontalAlignment.Right;
+   arrow.VerticalAlignment=VerticalAlignment.Center;
+   double inset=Math.Max(12,W*.05+8);arrow.Margin=delta<0?new Thickness(inset,H*.054,0,0):new Thickness(0,H*.054,inset,0);
+   arrow.Opacity=0;arrow.Visibility=Visibility.Collapsed;
+   arrow.ToolTip=delta<0?"Previous wallpaper (Left / A)":"Next wallpaper (Right / D)";
+   System.Windows.Automation.AutomationProperties.SetName(arrow,delta<0?"Previous wallpaper":"Next wallpaper");
+   arrow.MouseEnter+=(s,e)=>{if(arrow.IsVisible)arrow.Opacity=1;};
+   arrow.MouseLeave+=(s,e)=>arrow.Opacity=0;
+   arrow.Click+=(s,e)=>{e.Handled=true;if(!closing&&!importing&&!applying)Move(delta);};
+   Panel.SetZIndex(arrow,40);return arrow;
+  }
+  void UpdateNavigationArrows(bool overview){
+   bool show=SelectorNavigation.CanBrowse(overview,Count());
+   foreach(var arrow in new[]{previousNav,nextNav}){
+    arrow.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+    arrow.IsHitTestVisible=show;arrow.Opacity=show&&arrow.IsMouseOver?1:0;
+   }
   }
   Button CompactButton(Button b){b.MinHeight=32;b.Height=32;b.FontSize=12;b.Padding=new Thickness(10,4,10,4);return b;}
   Button MakeButton(string t){return StyledButton(t,"#233449","#eaf0f8","#40556f",false);}
@@ -491,7 +537,7 @@ namespace JoyWallpaper {
    caption.Text=Count()>0?Manager.Groups[group][selected].Name:"No wallpapers in this category yet";
    indicator.Text=(group==1?"LIVE":"STATIC")+(Count()>0?" · "+(selected+1)+" / "+Count():"")+"    \u2191 \u2193 Category    \u2190 \u2192 Browse    Enter Apply    Esc Cancel";
    category.Content=group==0?"\u2191 Live":"\u2193 Static";
-   category.Visibility=add.Visibility=manage.Visibility=info.Visibility=overview?Visibility.Visible:Visibility.Collapsed;indicator.Visibility=Visibility.Collapsed;helpPanel.Visibility=Visibility.Collapsed;caption.Visibility=overview&&Count()==0?Visibility.Visible:Visibility.Collapsed;renderedGroup=group;renderedIndex=selected;
+   category.Visibility=add.Visibility=manage.Visibility=info.Visibility=overview?Visibility.Visible:Visibility.Collapsed;UpdateNavigationArrows(overview);indicator.Visibility=Visibility.Collapsed;helpPanel.Visibility=Visibility.Collapsed;caption.Visibility=overview&&Count()==0?Visibility.Visible:Visibility.Collapsed;renderedGroup=group;renderedIndex=selected;
    if(overview)SchedulePreview(ms);else StopPreview();
   }
   DispatcherTimer settleTimer;RectangleGeometry overviewClip,fullClip;
@@ -519,7 +565,7 @@ namespace JoyWallpaper {
   }
   void StopPreview(){if(settleTimer!=null)settleTimer.Stop();if(media!=null){media.Dispose();media=null;}playing=null;}
   void Switch(int next){if(closing||next==group)return;last[group]=selected;group=next;selected=Math.Min(last[group],Math.Max(0,Count()-1));status.Text="";Position(true,230);}
-  void Move(int delta){if(closing||Count()==0)return;selected=(selected+delta+Count())%Count();status.Text="";Position(true,170);}
+  void Move(int delta){if(closing||Count()==0)return;selected=SelectorNavigation.Wrap(selected,Count(),delta);status.Text="";Position(true,170);}
   void Import(){if(closing||importing)return;importing=true;StopPreview();
    var d=new Win32.OpenFileDialog{Title="JoySpark - choose an image, video, GIF or ZIP",Filter="Wallpapers|*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.mp4;*.wmv;*.m4v;*.webm;*.gif;*.mov;*.mkv;*.avi;*.mpeg;*.mpg;*.m2ts;*.ogv;*.ts;*.zip",Multiselect=true};
    try{if(d.ShowDialog(this)==true){int ok=0;string error=null;foreach(string f in d.FileNames){Entry e;int g;string err;if(Manager.Import(f,out g,out e,out err)){group=g;selected=Manager.Groups[g].Count-1;ok++;}else error=err;}Position(true,200);status.Text=ok+" file(s) added"+(error==null?"":" · "+error);}}
@@ -664,7 +710,15 @@ namespace JoyWallpaper {
    if(closing||importing)return;importing=true;StopPreview();
    try{CollectionDialog(this,false);RefreshAfterChange();}finally{importing=false;Activate();Focus();SchedulePreview(170);}
   }
-  void OnKey(object s,KeyEventArgs e){if(applying){e.Handled=true;return;}if(closing)return;if(slideshowPanel!=null&&slideshowPanel.Visibility==Visibility.Visible){if(e.Key==Key.Escape){slideshowPanel.Visibility=Visibility.Collapsed;e.Handled=true;}return;}switch(e.Key){case Key.Left:Move(-1);break;case Key.Right:Move(1);break;case Key.Up:Switch(1);break;case Key.Down:Switch(0);break;case Key.Enter:Commit();break;case Key.Escape:Cancel();break;case Key.Delete:RemoveCurrent();break;default:return;}e.Handled=true;}
+  void OnKey(object s,KeyEventArgs e){if(applying){e.Handled=true;return;}if(closing)return;if(slideshowPanel!=null&&slideshowPanel.Visibility==Visibility.Visible){if(e.Key==Key.Escape){slideshowPanel.Visibility=Visibility.Collapsed;e.Handled=true;}return;}if((Keyboard.Modifiers&(ModifierKeys.Control|ModifierKeys.Alt|ModifierKeys.Windows))==ModifierKeys.None){
+    switch(SelectorNavigation.ForKey(e.Key)){
+     case NavigationAction.Previous:Move(-1);e.Handled=true;return;
+     case NavigationAction.Next:Move(1);e.Handled=true;return;
+     case NavigationAction.Live:Switch(1);e.Handled=true;return;
+     case NavigationAction.Static:Switch(0);e.Handled=true;return;
+    }
+   }
+   switch(e.Key){case Key.Enter:Commit();break;case Key.Escape:Cancel();break;case Key.Delete:RemoveCurrent();break;default:return;}e.Handled=true;}
   async void Commit(){if(closing||importing||applying||Count()==0)return;StopPreview();
    Entry chosen=Manager.Groups[group][selected];applying=true;ui.IsHitTestVisible=false;status.Text="Applying wallpaper…";
    bool ok=false;string error=null;
@@ -695,6 +749,7 @@ namespace JoyWallpaper {
     if(args.Contains("--self-test")){Manager.Load();int loaded=0;foreach(var e in Manager.Groups[0]){if(Manager.LoadImage(e.Path,320).PixelWidth>0)loaded++;}int vids=Manager.Groups[1].Count;File.WriteAllText(Path.Combine(Manager.Root,"self-test.txt"),"images="+loaded+" motion="+vids+"\n"+(loaded==Manager.Groups[0].Count?"PASS - current collection decoded":"FAIL"));return;}
     if(args.Contains("--resume-selected")){Manager.ResumeSelected();return;}
     if(args.Length>=2&&args[0]=="--auto-cycle"){Environment.ExitCode=Manager.AutoCycle(args[1])?0:2;return;}
+    if(args.Contains("--navigation-check")){Environment.ExitCode=SelectorNavigation.SelfTest()?0:1;return;}
     if(args.Contains("--slideshow-check")){Environment.ExitCode=Manager.SlideshowCount("static")>0&&Manager.SlideshowCount("live")>0?0:1;return;}
     if(args.Length>=2&&args[0]=="--slideshow-preview-images"){try{app=new System.Windows.Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};var demo=new Selector(()=>{});demo.SaveSlideshowPreviewImages(args[1]);Environment.ExitCode=0;}catch(Exception e){Manager.Log("Preview capture: "+e.ToString());Environment.ExitCode=1;}return;}
     if(args.Contains("--restore")){Manager.Restore();return;}

@@ -30,8 +30,9 @@ JoySpark includes five static and three silent live wallpapers. Add your own usi
 | Key / button | Action |
 | --- | --- |
 | Alt + W | Open the selector (default; customizable) |
-| ← / → | Browse wallpapers |
-| ↑ / ↓ | Switch Live / Static |
+| ← / → or A / D | Browse wallpapers |
+| ↑ / ↓ or W / S | Switch Live / Static |
+| Mouse hover | Reveal small previous/next arrows at the card sides |
 | Enter | Apply |
 | Esc | Close without changes |
 | + Add | Import wallpapers |
@@ -41,7 +42,7 @@ JoySpark includes five static and three silent live wallpapers. Add your own usi
 ## Features
 
 ### Animated carousel
-Browse static and live wallpapers in a fluid, keyboard-friendly carousel.
+Browse static and live wallpapers in a fluid, keyboard-friendly carousel using arrow keys or WASD. Hover over either side of the selected card to reveal a compact navigation arrow; click to move to the previous or next wallpaper.
 
 ### Automatic slideshow
 Let JoySpark rotate your wallpapers every 1, 5, 10, 15, 30 or 60 minutes. Choose Static, Live, Mixed or Custom. Scroll through your own wallpapers in Custom, select the ones you want, and save. Turn the slideshow off any time.
