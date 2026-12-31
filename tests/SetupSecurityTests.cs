@@ -3,6 +3,11 @@ using System.IO;
 using System.Diagnostics;
 internal static class SetupSecurityTests {
     static int Main() {
+        if (!JoySparkSetup.StartWithWindowsByDefault(false,false)) return 6;
+        if (!JoySparkSetup.StartWithWindowsByDefault(false,true)) return 7;
+        if (!JoySparkSetup.StartWithWindowsByDefault(true,true)) return 8;
+        if (JoySparkSetup.StartWithWindowsByDefault(true,false)) return 9;
+        Console.WriteLine("Setup startup default and upgrade opt-out preservation passed.");
         string root = Path.Combine(Path.GetTempPath(), "JoySparkSecurityTests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         string junction = Path.Combine(root,"junction");

@@ -127,6 +127,10 @@ internal static class JoySparkSetup {
             lt.InvokeMember("Save",BindingFlags.InvokeMethod,null,link,null);
         } finally { if(link!=null) Marshal.FinalReleaseComObject(link); Marshal.FinalReleaseComObject(shell); }
     }
+    // Fresh installs start with Windows; an upgrade preserves the user's existing choice.
+    internal static bool StartWithWindowsByDefault(bool upgrade, bool startupShortcutExists) {
+        return !upgrade || startupShortcutExists;
+    }
     static int SelfTest() {
         string root=Path.Combine(Path.GetTempPath(),"JoySparkSetupTest-"+Guid.NewGuid().ToString("N"));
         try {
@@ -158,7 +162,7 @@ internal static class JoySparkSetup {
             var sub=new Label{Text=upgrade?"Update your existing JoySpark without changing your wallpaper library or settings.":"Live Wallpaper Manager — your desktop, one shortcut away.",AutoSize=false,Size=new Size(365,42),Location=new Point(27,69),Font=new Font("Segoe UI",10)};
             var start=new CheckBox{Text="Start JoySpark when I sign in",AutoSize=true,Location=new Point(28,125)};
             string startup=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),"JoySpark.lnk");
-            start.Checked=File.Exists(startup);
+            start.Checked=StartWithWindowsByDefault(upgrade,File.Exists(startup));
             var desktop=new CheckBox{Text="Create desktop shortcut",AutoSize=true,Location=new Point(28,151),Checked=true};
             var install=new Button{Text=upgrade?"Update":"Install",Location=new Point(205,195),Size=new Size(90,32)};
             var cancel=new Button{Text="Cancel",Location=new Point(305,195),Size=new Size(90,32),DialogResult=DialogResult.Cancel};
