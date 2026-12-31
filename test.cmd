@@ -20,4 +20,8 @@ if errorlevel 1 exit /b 1
 if errorlevel 1 exit /b 1
 dist\SetupSecurityTests.exe
 if errorlevel 1 exit /b 1
+"%FX%\csc.exe" /nologo /target:exe /platform:x64 /out:dist\UpdaterTests.exe /r:System.Web.Extensions.dll src\JoySparkUpdater.cs tests\UpdaterTests.cs
+if errorlevel 1 exit /b 1
+dist\UpdaterTests.exe
+if errorlevel 1 exit /b 1
 endlocal

@@ -27,7 +27,7 @@ class JoyWallpaperTrigger:ApplicationContext {
  void RefreshShortcut(){if(tray!=null)tray.Text=hotkeyRegistered?"JoySpark ("+KeyName(activeMod)+")":"JoySpark (tray)";if(shortcutMenu!=null)foreach(ToolStripMenuItem item in shortcutMenu.DropDownItems)item.Checked=hotkeyRegistered&&(uint)item.Tag==activeMod;}
  void SetShortcut(uint mod){if(!BindShortcut(mod)){MessageBox.Show("That shortcut is already in use. Choose another one.","JoySpark",MessageBoxButtons.OK,MessageBoxIcon.Information);RefreshShortcut();return;}try{File.WriteAllText(Path.Combine(root,"shortcut.txt"),mod.ToString());}catch(Exception e){Log(e.Message);}RefreshShortcut();Log("Shortcut: "+KeyName(mod));}
  public JoyWallpaperTrigger(){host=new Host(Toggle);uint wanted=ReadShortcut();if(!BindShortcut(wanted)&&wanted!=CTRL_ALT_W)BindShortcut(CTRL_ALT_W);
- tray=new NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath),Text="JoySpark",Visible=true};var m=new ContextMenuStrip();m.Items.Add("Choose wallpaper",null,(s,e)=>Toggle());shortcutMenu=new ToolStripMenuItem("Keyboard shortcut");foreach(uint n in new uint[]{ALT_W,CTRL_ALT_W,ALT_SHIFT_W}){var item=new ToolStripMenuItem(KeyName(n));item.Tag=n;uint choice=n;item.Click+=(s,e)=>SetShortcut(choice);shortcutMenu.DropDownItems.Add(item);}m.Items.Add(shortcutMenu);m.Items.Add(CreateSlideshowMenu());m.Items.Add("Restore previous wallpaper",null,(s,e)=>RequestRestore());m.Items.Add("Exit JoySpark",null,(s,e)=>RequestExit());tray.ContextMenuStrip=m;tray.DoubleClick+=(s,e)=>Toggle();RefreshShortcut();Log(hotkeyRegistered?"Ready: "+KeyName(activeMod):"Ready: tray only");bootTimer=new System.Windows.Forms.Timer{Interval=2500};bootTimer.Tick+=(s,e)=>{bootTimer.Stop();if(!Busy()){StartBackground("--resume-selected");}};bootTimer.Start();autoTimer=new System.Windows.Forms.Timer{Interval=1000};autoTimer.Tick+=(s,e)=>Tick();slideshow=SlideshowSettings.Load(root);ResetDue();RefreshSlideshowMenu();UpdateTimer();}
+ tray=new NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath),Text="JoySpark",Visible=true};var m=new ContextMenuStrip();m.Items.Add("Choose wallpaper",null,(s,e)=>Toggle());shortcutMenu=new ToolStripMenuItem("Keyboard shortcut");foreach(uint n in new uint[]{ALT_W,CTRL_ALT_W,ALT_SHIFT_W}){var item=new ToolStripMenuItem(KeyName(n));item.Tag=n;uint choice=n;item.Click+=(s,e)=>SetShortcut(choice);shortcutMenu.DropDownItems.Add(item);}m.Items.Add(shortcutMenu);m.Items.Add(CreateSlideshowMenu());SetupUpdates(m);m.Items.Add("Restore previous wallpaper",null,(s,e)=>RequestRestore());m.Items.Add("Exit JoySpark",null,(s,e)=>RequestExit());tray.ContextMenuStrip=m;tray.DoubleClick+=(s,e)=>Toggle();RefreshShortcut();Log(hotkeyRegistered?"Ready: "+KeyName(activeMod):"Ready: tray only");bootTimer=new System.Windows.Forms.Timer{Interval=2500};bootTimer.Tick+=(s,e)=>{bootTimer.Stop();if(!Busy()){StartBackground("--resume-selected");}};bootTimer.Start();autoTimer=new System.Windows.Forms.Timer{Interval=1000};autoTimer.Tick+=(s,e)=>Tick();slideshow=SlideshowSettings.Load(root);ResetDue();RefreshSlideshowMenu();UpdateTimer();}
 
  Process Run(string cmd){try{return Process.Start(new ProcessStartInfo(Path.Combine(root,"JoyWallpaperUI.exe"),cmd){UseShellExecute=false,CreateNoWindow=true});}catch(Exception e){Log(e.Message);return null;}}
  void CloseOwnWindow(){if(child==null||child.HasExited)return;uint pid=(uint)child.Id;EnumWindows(delegate(IntPtr h,IntPtr l){uint p;GetWindowThreadProcessId(h,out p);if(p==pid&&IsWindowVisible(h)){var b=new StringBuilder(256);GetWindowText(h,b,256);if((b.ToString().StartsWith("JoySpark",StringComparison.Ordinal)||b.ToString().StartsWith("Joy Duvar",StringComparison.Ordinal)))PostMessage(h,WM_CLOSE,IntPtr.Zero,IntPtr.Zero);}return true;},IntPtr.Zero);}
@@ -39,7 +39,82 @@ class JoyWallpaperTrigger:ApplicationContext {
   foreach(int n in SlideshowSettings.Intervals){int minutes=n;var item=new ToolStripMenuItem(n+" min");item.Tag=n;item.Click+=(s,e)=>SetInterval(minutes);intervalMenu.DropDownItems.Add(item);}
   slideshowMenu.DropDownItems.Add(intervalMenu);changeNow=new ToolStripMenuItem("Change now");changeNow.Click+=(s,e)=>{if(slideshow.Mode=="selected"&&SlideshowSettings.ReadSelection(root).Count==0){Balloon("Choose and save wallpapers in Slideshow → Custom first.");return;}due=DateTime.UtcNow;Tick();};slideshowMenu.DropDownItems.Add(changeNow);return slideshowMenu;
  }
- void Balloon(string text){try{tray.ShowBalloonTip(2200,"JoySpark",text,ToolTipIcon.Info);}catch{}}
+ ToolStripMenuItem updateMenu,autoCheckMenu; System.Windows.Forms.Timer updateTimer,updatePoll;
+ Thread updateWorker; bool updateDownload,updateManual,updateLaunch,updateBalloon;
+ JoySparkUpdateInfo offer,workerOffer,readyOffer; string workerPath,workerError,readyPath;
+ string UpdatesOffPath{get{return Path.Combine(root,"update-checks-off.txt");}}
+ string UpdateNotifiedPath{get{return Path.Combine(root,"update-notified.txt");}}
+ void SetupUpdates(ContextMenuStrip menu){
+  updateMenu=new ToolStripMenuItem("Check for updates"); updateMenu.Click+=(s,e)=>UpdateAction(); menu.Items.Add(updateMenu);
+  autoCheckMenu=new ToolStripMenuItem("Check for updates automatically"){Checked=!File.Exists(UpdatesOffPath)};
+  autoCheckMenu.Click+=(s,e)=>ToggleAutomaticUpdates();menu.Items.Add(autoCheckMenu);
+  updatePoll=new System.Windows.Forms.Timer{Interval=300};updatePoll.Tick+=(s,e)=>FinishUpdateWork();
+  updateTimer=new System.Windows.Forms.Timer{Interval=10000};updateTimer.Tick+=(s,e)=>{updateTimer.Stop();updateTimer.Interval=24*60*60*1000;if(autoCheckMenu.Checked){StartUpdateCheck(false);updateTimer.Start();}};
+  if(autoCheckMenu.Checked)updateTimer.Start();
+  tray.BalloonTipClicked+=(s,e)=>{if(updateBalloon){updateBalloon=false;UpdateAction();}};
+ }
+ void ToggleAutomaticUpdates(){
+  bool next=!autoCheckMenu.Checked;
+  try{if(next){if(File.Exists(UpdatesOffPath))File.Delete(UpdatesOffPath);}else File.WriteAllText(UpdatesOffPath,"off");}
+  catch(Exception e){Log("Update preference: "+e.Message);Balloon("Could not save update preference.");return;}
+  autoCheckMenu.Checked=next;updateTimer.Stop();if(next){updateTimer.Interval=10000;updateTimer.Start();}
+ }
+ void RefreshUpdateMenu(){
+  updateMenu.Enabled=!exitPending&&updateWorker==null;
+  if(updateWorker!=null) updateMenu.Text=updateDownload?"Downloading update...":"Checking for updates...";
+  else if(readyPath!=null) updateMenu.Text="Install downloaded update "+readyOffer.Version;
+  else if(offer!=null) updateMenu.Text="Update available: "+offer.Version;
+  else updateMenu.Text="Check for updates";
+ }
+ void StartUpdateCheck(bool manual){
+  if(exitPending||updateWorker!=null||readyPath!=null)return;
+  var installed=JoySparkUpdater.InstalledVersion(root);
+  if(installed==null){if(manual)Balloon("Installed version information is unavailable.");return;}
+  workerOffer=null;workerPath=null;workerError=null;updateDownload=false;updateManual=manual;
+  updateWorker=new Thread(()=>{try{workerOffer=JoySparkUpdater.Check(installed);}catch(Exception e){workerError=e.Message;}}){IsBackground=true};
+  updateWorker.Start();updatePoll.Start();RefreshUpdateMenu();
+ }
+ void UpdateAction(){
+  if(exitPending||updateWorker!=null)return;
+  if(readyPath!=null){ConfirmLaunchUpdate();return;}
+  if(offer==null){StartUpdateCheck(true);return;}
+  var selected=offer;
+  if(MessageBox.Show("JoySpark "+selected.Version+" is available. Download its verified installer now? You will confirm before opening Setup.","JoySpark",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+  workerOffer=null;workerPath=null;workerError=null;updateDownload=true;updateManual=true;
+  updateWorker=new Thread(()=>{try{
+    var current=JoySparkUpdater.Check(JoySparkUpdater.InstalledVersion(root));
+    if(current==null||!current.Version.Equals(selected.Version)||current.Sha256!=selected.Sha256||current.Size!=selected.Size||current.Url!=selected.Url)throw new IOException("Release changed. Check again.");
+    workerOffer=current;workerPath=JoySparkUpdater.Download(current);
+  }catch(Exception e){workerError=e.Message;}}){IsBackground=true};
+  updateWorker.Start();updatePoll.Start();RefreshUpdateMenu();
+ }
+ void FinishUpdateWork(){
+  if(updateWorker==null||updateWorker.IsAlive)return;
+  updateWorker.Join(); updateWorker=null;updatePoll.Stop();
+  if(exitPending){JoySparkUpdater.Cleanup(workerPath);return;}
+  if(workerError!=null){Log("Update: "+workerError);if(updateDownload)offer=null;RefreshUpdateMenu();if(updateManual)Balloon("Update check or download failed. Please try again.");return;}
+  if(updateDownload){readyPath=workerPath;readyOffer=workerOffer;RefreshUpdateMenu();ConfirmLaunchUpdate();return;}
+  offer=workerOffer;RefreshUpdateMenu();
+  if(offer==null){if(updateManual)Balloon("No verified newer stable release is available.");return;}
+  if(!autoCheckMenu.Checked&&!updateManual)return;
+  string version=offer.Version.ToString();bool notify=true;try{notify=File.ReadAllText(UpdateNotifiedPath).Trim()!=version;}catch{}
+  if(notify||updateManual){Balloon("JoySpark "+version+" is available. Click here or use the tray menu to update.");updateBalloon=true;try{File.WriteAllText(UpdateNotifiedPath,version);}catch{}}
+ }
+ void ConfirmLaunchUpdate(){
+  if(readyPath==null||exitPending)return;
+  if(!JoySparkUpdater.Verify(readyPath,readyOffer)){JoySparkUpdater.Cleanup(readyPath);readyPath=null;readyOffer=null;offer=null;RefreshUpdateMenu();Balloon("Installer verification failed. Check for updates again.");return;}
+  if(MessageBox.Show("Download verified. Close JoySpark and open the interactive installer?","JoySpark",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+  updateLaunch=true;RequestExit();
+ }
+ void FinishUpdateExit(){
+  if(updateTimer!=null){updateTimer.Stop();updateTimer.Dispose();}
+  if(updatePoll!=null){updatePoll.Stop();updatePoll.Dispose();}
+  if(updateLaunch&&readyPath!=null){
+   try{if(!JoySparkUpdater.Verify(readyPath,readyOffer))throw new IOException("Installer verification failed.");Process.Start(new ProcessStartInfo(readyPath,"--wait-for-exit"){UseShellExecute=true});}
+   catch(Exception e){JoySparkUpdater.Cleanup(readyPath);Log("Update launch: "+e.Message);MessageBox.Show("Could not open the verified installer. JoySpark will exit; reopen it to retry.","JoySpark",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+  }else if(readyPath!=null){JoySparkUpdater.Cleanup(readyPath);}
+ }
+ void Balloon(string text){updateBalloon=false;try{tray.ShowBalloonTip(2200,"JoySpark",text,ToolTipIcon.Info);}catch{}}
  bool Busy(){return (child!=null&&!child.HasExited)||(background!=null&&!background.HasExited);}
  void ResetDue(){due=DateTime.UtcNow.AddMinutes(slideshow.Minutes);}
  void RefreshSlideshowMenu(){
@@ -70,6 +145,6 @@ class JoyWallpaperTrigger:ApplicationContext {
  void Toggle(){if(exitPending)return;if(bootTimer!=null)bootTimer.Stop();if(child!=null&&!child.HasExited){CloseOwnWindow();return;}if(background!=null&&!background.HasExited){pendingOpen=!pendingOpen;UpdateTimer();return;}OpenSelector();}
  void RequestRestore(){if(exitPending)return;if(bootTimer!=null)bootTimer.Stop();slideshow.Mode="off";SaveSchedule();pendingRestore=true;pendingOpen=false;CloseOwnWindow();Tick();}
  void RequestExit(){if(bootTimer!=null)bootTimer.Stop();exitPending=true;pendingOpen=false;pendingRestore=false;CloseOwnWindow();if(Busy())Balloon("Finishing the current wallpaper action.");Tick();}
- protected override void ExitThreadCore(){if(autoTimer!=null){autoTimer.Stop();autoTimer.Dispose();}if(bootTimer!=null){bootTimer.Stop();bootTimer.Dispose();}CloseOwnWindow();if(File.Exists(Path.Combine(root,"live-owned.txt")))Run("--stop-motion");if(hotkeyRegistered)UnregisterHotKey(host.Handle,ID);host.DestroyHandle();tray.Visible=false;tray.Dispose();Log("Stopped");base.ExitThreadCore();}
+ protected override void ExitThreadCore(){if(autoTimer!=null){autoTimer.Stop();autoTimer.Dispose();}if(bootTimer!=null){bootTimer.Stop();bootTimer.Dispose();}CloseOwnWindow();if(File.Exists(Path.Combine(root,"live-owned.txt")))Run("--stop-motion");FinishUpdateExit();if(hotkeyRegistered)UnregisterHotKey(host.Handle,ID);host.DestroyHandle();tray.Visible=false;tray.Dispose();Log("Stopped");base.ExitThreadCore();}
  [STAThread] static void Main(string[] args){bool open=Array.IndexOf(args,"--open")>=0;bool first;using(var mutex=new Mutex(true,"Local\\JoyWallpaperTriggerV1",out first)){if(!first){if(open){IntPtr h=FindWindowEx(new IntPtr(-3),IntPtr.Zero,null,"JoyWallpaperHotkey");if(h!=IntPtr.Zero)PostMessage(h,WM_OPEN,IntPtr.Zero,IntPtr.Zero);}return;}Application.EnableVisualStyles();var app=new JoyWallpaperTrigger();if(open)app.Toggle();Application.Run(app);}}
 }

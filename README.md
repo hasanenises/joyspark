@@ -62,6 +62,11 @@ Enjoy live wallpapers behind your apps with hardware acceleration where availabl
 ### Smart Loop
 Designed to make video loops smoother without re-encoding your original files. Results depend on the source video.
 
+### Update notifications
+JoySpark checks its official GitHub release feed shortly after sign-in and once every 24 hours while running. The tray menu also lets you check manually or turn automatic checks off. A new stable release with a verified installer asset appears as a notification and in the tray menu. Choose to download it, then confirm before interactive Setup opens; downloaded installers are checked against the SHA-256 digest provided by GitHub and normal Windows security checks remain in place. Draft and prerelease builds, older versions, and assets without a valid digest are not offered.
+
+**Release maintainers:** For each approved public release, set `JoySparkSetup.CurrentVersion` to the same numeric version as the release's `vMAJOR.MINOR.PATCH` tag. The public release must provide `JoySpark-Setup-x64.exe` with its GitHub-generated SHA-256 digest. Keep unapproved installer builds and release drafts unpublished.
+
 ## Compatibility
 
 Import common local image, video and supported self-contained HTML wallpaper files. Playback depends on the installed codecs and graphics hardware. Your library stays on your device.

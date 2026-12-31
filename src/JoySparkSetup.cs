@@ -10,10 +10,12 @@ using System.Security.Cryptography;
 
 [assembly: AssemblyProduct("JoySpark")]
 [assembly: AssemblyTitle("JoySpark Setup")]
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.0")]
+[assembly: AssemblyVersion(JoySparkSetup.CurrentVersion + ".0")]
+[assembly: AssemblyFileVersion(JoySparkSetup.CurrentVersion + ".0")]
 
 internal static class JoySparkSetup {
+    // Bump this version to match the approved vMAJOR.MINOR.PATCH release tag.
+    internal const string CurrentVersion="0.2.0";
     const string Payload = "JoySpark.Payload";
     static readonly string[] Required = { "JoyWallpaperTrigger.exe", "JoyWallpaperUI.exe", @"Independent\JoyWallpaperPlayer.exe", @"Independent\Microsoft.Web.WebView2.Core.dll", @"Independent\Microsoft.Web.WebView2.Wpf.dll", @"Independent\WebView2Loader.dll" };
     static readonly string[] Samples = {"Static","Motion","Thumbs"};
@@ -153,12 +155,21 @@ internal static class JoySparkSetup {
         if(Array.IndexOf(args,"--self-test")>=0) return SelfTest();
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
         string dest=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"JoyWallpaperSelector");
+        // When the user opens a verified update, let the old tray app and player close gracefully.
+        if(Array.IndexOf(args,"--wait-for-exit")>=0) {
+            var wait=Stopwatch.StartNew();
+            while(AppRunning(dest)&&wait.ElapsedMilliseconds<20000) System.Threading.Thread.Sleep(250);
+            if(AppRunning(dest)) {
+                MessageBox.Show("JoySpark is still running. Exit it from the tray, then reopen this installer.","JoySpark Setup",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                return 1;
+            }
+        }
         using(Form form=new Form()) {
-            form.Text="JoySpark 0.2.0 Setup"; form.ClientSize=new Size(420,250); form.FormBorderStyle=FormBorderStyle.FixedDialog;
+            form.Text="JoySpark "+CurrentVersion+" Setup"; form.ClientSize=new Size(420,250); form.FormBorderStyle=FormBorderStyle.FixedDialog;
             form.MaximizeBox=false;form.MinimizeBox=false;form.StartPosition=FormStartPosition.CenterScreen;
             form.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             bool upgrade=Directory.Exists(dest);
-            var title=new Label{Text="JoySpark 0.2.0",Font=new Font("Segoe UI",25,FontStyle.Bold),AutoSize=true,Location=new Point(25,20)};
+            var title=new Label{Text="JoySpark "+CurrentVersion,Font=new Font("Segoe UI",25,FontStyle.Bold),AutoSize=true,Location=new Point(25,20)};
             var sub=new Label{Text=upgrade?"Update your existing JoySpark without changing your wallpaper library or settings.":"Live Wallpaper Manager — your desktop, one shortcut away.",AutoSize=false,Size=new Size(365,42),Location=new Point(27,69),Font=new Font("Segoe UI",10)};
             var start=new CheckBox{Text="Start JoySpark when I sign in",AutoSize=true,Location=new Point(28,125)};
             string startup=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),"JoySpark.lnk");
@@ -172,7 +183,7 @@ internal static class JoySparkSetup {
                 install.Enabled=false;form.UseWaitCursor=true;
                 try {
                     Extract(stage);Install(stage,dest);
-                    File.WriteAllText(Path.Combine(dest,"version.txt"),"0.2.0");
+                    File.WriteAllText(Path.Combine(dest,"version.txt"),CurrentVersion);
                     string target=Path.Combine(dest,Required[0]);
                     Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"JoySpark.lnk"),target,"--open");
                     if(desktop.Checked) Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"JoySpark.lnk"),target,"--open");
