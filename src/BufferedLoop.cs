@@ -111,11 +111,12 @@ namespace JoyWallpaper {
   }
   LoopDecision ReadDecision(){return ReadDecisionFor(path);}
   internal static bool KnownSmart(string file,out long period,out long overlap){var d=ReadDecisionFor(file);period=d==null?0:d.Period;overlap=d==null?0:d.BlendTicks;return d!=null;}
-  void SaveDecision(LoopDecision a){
-   try{var f=DecisionPath();Directory.CreateDirectory(Path.GetDirectoryName(f));var c=System.Globalization.CultureInfo.InvariantCulture;
+  void SaveDecision(LoopDecision a){SaveDecisionFor(path,a);}
+  static void SaveDecisionFor(string path,LoopDecision a){
+   try{var f=DecisionPathFor(path);Directory.CreateDirectory(Path.GetDirectoryName(f));var c=System.Globalization.CultureInfo.InvariantCulture;
     File.WriteAllText(f,"2|"+a.Jump.ToString("R",c)+"|"+a.Typical.ToString("R",c)+"|"+a.Period.ToString(c));}catch{}
   }
-  LoopDecision Decide(byte[] first,byte[] last,List<double> changes,long period){
+  static LoopDecision Decide(byte[] first,byte[] last,List<double> changes,long period){
    if(first==null||last==null||changes.Count<3||period<=0)return null;
    changes.Sort();return new LoopDecision{Jump=Difference(first,last),Typical=changes[(int)((changes.Count-1)*.95)],Period=period};
   }
@@ -125,28 +126,33 @@ namespace JoyWallpaper {
   }
   // Bounded same-decoder probe. If seeking is slow or unavailable, analyze the first
   // ordinary pass; never guess a blend for an unclassified natural source.
-  LoopDecision ProbeSeam(MfFrames mf){
+  LoopDecision ProbeSeam(MfFrames mf){return ProbeSeam(mf,()=>disposed,Log);}
+  static LoopDecision ProbeSeam(MfFrames mf,Func<bool> canceled,Action<string> logger){
    if(mf.DurationTicks<=0)return null;
    var timer=Stopwatch.StartNew();byte[] raw=new byte[mf.FrameBytes];long ts,d,firstTs=0,lastTs=0,lastD=0;
    try{
     if(!mf.Read(raw,out ts,out d))return null;firstTs=ts;
     byte[] first=Small(raw,mf.Width,mf.Height,4),last=first;var changes=new List<double>();
-    for(int i=0;i<12&&!disposed&&timer.ElapsedMilliseconds<3000;i++){if(!mf.Read(raw,out ts,out d))break;var v=Small(raw,mf.Width,mf.Height,4);changes.Add(Difference(last,v));last=v;}
+    for(int i=0;i<12&&!canceled()&&timer.ElapsedMilliseconds<3000;i++){if(!mf.Read(raw,out ts,out d))break;var v=Small(raw,mf.Width,mf.Height,4);changes.Add(Difference(last,v));last=v;}
     mf.SeekTo(Math.Max(0,mf.DurationTicks-12000000));last=null;
-    bool eof=false;for(int i=0;i<300&&!disposed&&timer.ElapsedMilliseconds<3000;i++){
+    bool eof=false;for(int i=0;i<300&&!canceled()&&timer.ElapsedMilliseconds<3000;i++){
      if(!mf.Read(raw,out ts,out d)){eof=true;break;}
      var v=Small(raw,mf.Width,mf.Height,4);if(last!=null)changes.Add(Difference(last,v));last=v;lastTs=ts;lastD=d;
     }
     if(!eof)return null;
     return Decide(first,last,changes,lastTs-firstTs+lastD);
-   }catch(Exception e){Log("Smart Loop probe deferred: "+e.Message);return null;}
+   }catch(Exception e){if(logger!=null)logger("Smart Loop probe deferred: "+e.Message);return null;}
    finally{mf.Rewind();}
+  }
+  internal static bool PrepareSmart(string file,MfFrames mf,Func<bool> canceled,Action<string> logger,out long period,out long overlap){
+   var d=ReadDecisionFor(file);if(d==null){d=ProbeSeam(mf,canceled,logger);if(d!=null&&!canceled())SaveDecisionFor(file,d);}
+   period=d==null?0:d.Period;overlap=d==null?0:d.BlendTicks;return d!=null&&!canceled();
   }
   void SmoothCache(List<Frame> list,long frameTicks){
    var jumps=new List<double>();byte[] first=Small(list[0].Data,width,height,3),previous=first;
    for(int i=1;i<list.Count;i++){var current=Small(list[i].Data,width,height,3);jumps.Add(Difference(previous,current));previous=current;}
    var result=Decide(first,previous,jumps,list[list.Count-1].Due+list[list.Count-1].Duration);
-   Describe(result,"cache");if(result==null||result.Natural)return;SaveDecision(result);
+   Describe(result,"cache");if(result==null)return;SaveDecision(result);if(result.Natural)return;
    int n=Math.Min(list.Count/5,(int)(result.BlendTicks/frameTicks));if(n<2)return;
    int start=list.Count-n;
    for(int i=0;i<n;i++){

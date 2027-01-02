@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -55,7 +56,7 @@ namespace JoyWallpaper {
   }
  }
  class Entry {
-  public string Path,Name,Thumb,PreviewPath;public bool Motion,Project;public Border Card;public Grid Content;public ScaleTransform Scale;public TranslateTransform Translate;public BitmapSource Bitmap;
+  public string Path,Name,Thumb,PreviewPath;public bool Motion,Project,ImageSettled;public long VisualSlot;public int VisualGroup,VisualIndex;public Border Card;public Grid Content;public ScaleTransform Scale;public TranslateTransform Translate;public BitmapSource Bitmap;
  }
  static class Manager {
   public static string Root=AppDomain.CurrentDomain.BaseDirectory, ActiveFile=Path.Combine(Root,"selected.txt"), OriginalFile=Path.Combine(Root,"original-wallpaper.txt"), MotorFile=Path.Combine(Root,"lively-path.txt"), OwnerFile=Path.Combine(Root,"live-owned.txt");
@@ -63,30 +64,40 @@ namespace JoyWallpaper {
   public static void Log(string msg){try{File.AppendAllText(LogPath,DateTime.Now.ToString("s")+" "+msg+Environment.NewLine);}catch{}}
   public static BitmapSource LoadImage(string p,int width){var b=new BitmapImage();b.BeginInit();b.CacheOption=BitmapCacheOption.OnLoad;b.DecodePixelWidth=width;b.UriSource=new Uri(p,UriKind.Absolute);b.EndInit();b.Freeze();return b;}
   static string Display(string p){var n=Path.GetFileNameWithoutExtension(p);n=System.Text.RegularExpressions.Regex.Replace(n,"-[0-9a-fA-F]{6}$","");n=System.Text.RegularExpressions.Regex.Replace(n,@"^\d{2}-","");return n.Replace('-',' ');}
-  public static void Load(){for(int g=0;g<2;g++){Groups[g].Clear();var dir=Path.Combine(Root,g==0?"Static":"Motion");Directory.CreateDirectory(dir);
+  public static List<Entry>[] ReadCollections(){var result=new[]{new List<Entry>(),new List<Entry>()};for(int g=0;g<2;g++){var dir=Path.Combine(Root,g==0?"Static":"Motion");Directory.CreateDirectory(dir);
    foreach(var p in Directory.GetFiles(dir).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase)){
     var ex=Path.GetExtension(p).ToLowerInvariant();
     if(g==0&&!(ex==".jpg"||ex==".jpeg"||ex==".png"||ex==".bmp"||ex==".webp"))continue;
     if(g==1&&!LivelyProjects.MotionExtension(ex))continue;
     string thumb=g==0?p:Path.Combine(Root,"Thumbs",Path.GetFileNameWithoutExtension(p)+".jpg");
     
-    Groups[g].Add(new Entry{Path=p,Name=Display(p),Motion=g==1,Thumb=thumb});
+    result[g].Add(new Entry{Path=p,Name=Display(p),Motion=g==1,Thumb=thumb});
    }
   }
    string projects=Path.Combine(Root,"Projects");Directory.CreateDirectory(projects);
-   foreach(var dir in Directory.GetDirectories(projects).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase)){try{Groups[1].Add(LivelyProjects.ReadProject(dir));}catch(Exception e){Log("Skipped project: "+e.Message);}}
+   foreach(var dir in Directory.GetDirectories(projects).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase)){try{result[1].Add(LivelyProjects.ReadProject(dir));}catch(Exception e){Log("Skipped project: "+e.Message);}}
+   return result;
   }
+  public static void Load(){Groups=ReadCollections();}
   public static string Selected(){try{return File.ReadAllText(ActiveFile).Trim();}catch{return Native.CurrentWallpaper();}}
   static string PlayerPath(){return Path.Combine(Root,"Independent","JoyWallpaperPlayer.exe");}
-  static Process[] Players(){return Process.GetProcessesByName("JoyWallpaperPlayer").Where(p=>{try{return String.Equals(p.MainModule.FileName,PlayerPath(),StringComparison.OrdinalIgnoreCase);}catch{return false;}}).ToArray();}
+  static Process[] Players(){return InstallationLifecycle.Owned(Root,"player");}
+  static bool HasPlayer(){var players=Players();try{return players.Length>0;}finally{foreach(var p in players)p.Dispose();}}
+  static bool IsReadyPlayer(string path){
+   var players=Players();try{
+    if(players.Length!=1)return false;
+    var lines=File.ReadAllLines(Path.Combine(Root,"independent-state.txt"));
+    return !players[0].HasExited&&lines.Length>=3&&lines[0].StartsWith("READY ",StringComparison.Ordinal)&&SamePath(lines[1],path)&&lines[2].Trim()==players[0].Id.ToString();
+   }catch{return false;}finally{foreach(var p in players)p.Dispose();}
+  }
   public static bool StopMotor(){
-   var players=Players();if(players.Length==0){try{if(File.Exists(OwnerFile))File.Delete(OwnerFile);}catch{}return true;}
-   try{using(var signal=EventWaitHandle.OpenExisting("Local\\JoyIndependentWallpaperStopV1"))signal.Set();}catch{}
-   foreach(var p in players){try{if(!p.WaitForExit(4500)){Log("Player did not exit");return false;}}catch{if(!p.HasExited)return false;}finally{p.Dispose();}}
+   string error;if(!InstallationLifecycle.StopPlayer(Root,8000,out error)){Log("Player stop: "+error);return false;}
    try{if(File.Exists(OwnerFile))File.Delete(OwnerFile);}catch{}Log("Independent player closed");return true;
   }
   static bool StartIndependent(string path,out string error){
    error=null;if(!File.Exists(PlayerPath())){error="JoyWallpaper player not installed.";return false;}
+   if(InstallationLifecycle.SetupInProgress(Root)){error="JoySpark is updating.";return false;}
+   if(IsReadyPlayer(path)){File.WriteAllText(OwnerFile,"1");Log("Reusing selected live player");return true;}
    if(!StopMotor()){error="Previous player could not close.";return false;}
    string state=Path.Combine(Root,"independent-state.txt");File.WriteAllText(state,"STARTING");
    Process proc=null;try{
@@ -103,9 +114,13 @@ namespace JoyWallpaper {
     }
     error="Wallpaper did not start in time.";StopMotor();return false;
    }catch(Exception e){error=e.Message;return false;}finally{if(proc!=null)proc.Dispose();}
-  }  public static bool Apply(Entry entry,out string error){error=null;if(!(entry.Project?Directory.Exists(entry.Path):File.Exists(entry.Path))){error="File not found.";return false;}
+  }  public static bool Apply(Entry entry,out string error){error=null;if(InstallationLifecycle.SetupInProgress(Root)){error="JoySpark is updating.";return false;}if(!(entry.Project?Directory.Exists(entry.Path):File.Exists(entry.Path))){error="File not found.";return false;}
    if(entry.Motion){
-    if(!StartIndependent(entry.Path,out error))return false;   }else{
+    if(!StartIndependent(entry.Path,out error)){
+     // If startup failed after the previous live player stopped, restore the last selection where possible.
+     string previous=Selected();if(!SamePath(previous,entry.Path)&&!HasPlayer()){try{var restored=ReadCollections()[1].FirstOrDefault(x=>SamePath(x.Path,previous));if(restored!=null){string restoreError;if(!StartIndependent(restored.Path,out restoreError))Log("Previous live restore: "+restoreError);}}catch(Exception ex){Log("Previous live restore: "+ex.Message);}}
+     return false;
+    }   }else{
     if(!StopMotor()){error="The live wallpaper player did not stop; the current wallpaper was kept.";return false;}
     if(!Native.SetWallpaper(entry.Path)){error="Windows could not change the wallpaper.";return false;}
     Log("Static applied "+entry.Name);
@@ -127,18 +142,23 @@ namespace JoyWallpaper {
     if(Apply(next,out error)){Log("Slideshow applied "+next.Name);return true;}
     Log("Slideshow skipped "+next.Name+": "+error);
     var previous=Groups[1].FirstOrDefault(e=>SlideshowSettings.SameFile(e.Path,current));
-    if(previous!=null&&Players().Length==0&&SlideshowSettings.SameFile(Selected(),current)){string restoreError;if(!Apply(previous,out restoreError))Log("Slideshow could not resume previous live wallpaper: "+restoreError);}
+    if(previous!=null&&!HasPlayer()&&SlideshowSettings.SameFile(Selected(),current)){string restoreError;if(!Apply(previous,out restoreError))Log("Slideshow could not resume previous live wallpaper: "+restoreError);}
     return false;
    }catch(Exception e){Log("Slideshow: "+e.Message);return false;}
   }
-  public static void Restore(){if(!StopMotor()){MessageBox.Show("Could not stop the live wallpaper player.","JoySpark");return;}
-   try{var original=File.ReadAllText(OriginalFile).Trim();if(Native.SetWallpaper(original)){File.WriteAllText(ActiveFile,original);Log("Original restored");}else MessageBox.Show("The previous wallpaper file was not found.","JoySpark");}catch(Exception e){MessageBox.Show(e.Message,"JoySpark");}
+  public static void Restore(){
+   if(InstallationLifecycle.SetupInProgress(Root))return;
+   string original="";try{original=File.ReadAllText(OriginalFile).Trim();}catch{}
+   string fallback=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Web","Wallpaper","Windows","img0.jpg");
+   string chosen=new[]{original,fallback}.FirstOrDefault(p=>!String.IsNullOrWhiteSpace(p)&&File.Exists(p));
+   if(chosen==null){MessageBox.Show("No previous static wallpaper was found. Choose a static wallpaper to stop live playback.","JoySpark");return;}
+   string error;if(!Apply(new Entry{Path=chosen,Name="Windows"},out error))MessageBox.Show(error,"JoySpark");else Log("Original wallpaper restored; live playback stopped");
   }
   public static void ResumeSelected(){
    try{
-    if(Players().Length>0)return;string current=Selected();Load();
+    if(HasPlayer())return;string current=Selected();Load();
     var entry=Groups[1].FirstOrDefault(x=>SamePath(x.Path,current));
-    if(entry==null||!SamePath(Selected(),current)||Players().Length>0)return;
+    if(entry==null||!SamePath(Selected(),current)||HasPlayer())return;
     string error;if(!Apply(entry,out error))Log("Startup wallpaper resume: "+error);else Log("Startup motion resumed");
    }catch(Exception e){Log("Startup resume: "+e.Message);}
   }
@@ -247,14 +267,14 @@ namespace JoyWallpaper {
     else foreach(var p in Directory.GetFiles(dir)){try{var dest=Path.Combine(dst,Path.GetFileName(p));if(File.Exists(dest))dest=Path.Combine(dst,Guid.NewGuid().ToString("N").Substring(0,6)+"-"+Path.GetFileName(p));File.Move(p,dest);n++;}catch{}}
    }return n;
   }  public static bool Import(string file,out int group,out Entry entry,out string error){group=0;entry=null;error=null;try{
-   string ext=Path.GetExtension(file).ToLowerInvariant();if(ext==".zip"){entry=LivelyProjects.ImportZip(file,Root);group=1;Groups[1].Add(entry);return true;}bool video=LivelyProjects.MotionExtension(ext);
+   string ext=Path.GetExtension(file).ToLowerInvariant();if(ext==".zip"){entry=LivelyProjects.ImportZip(file,Root);group=1;return true;}bool video=LivelyProjects.MotionExtension(ext);
    bool image=ext==".jpg"||ext==".jpeg"||ext==".png"||ext==".bmp"||ext==".webp";if(!video&&!image)throw new IOException("Unsupported file.");
    var info=new FileInfo(file);if(info.Length<=0)throw new IOException("The file is empty.");long maxMb=video?512L:25L;if(info.Length>maxMb*1024*1024)throw new IOException("File size limit exceeded (maximum "+maxMb+" MB).");
    group=video?1:0;string safe=String.Concat(Path.GetFileNameWithoutExtension(file).Take(70));string dst=Path.Combine(Root,video?"Motion":"Static",safe+"-"+Guid.NewGuid().ToString("N").Substring(0,6)+(video?ext:".jpg"));
    if(video)File.Copy(file,dst,false);else{
     var bitmap=LoadImage(file,1920);var enc=new JpegBitmapEncoder{QualityLevel=90};enc.Frames.Add(BitmapFrame.Create(bitmap));using(var stream=File.Create(dst))enc.Save(stream);
    }
-   entry=new Entry{Path=dst,Name=Display(dst),Motion=video,Thumb=video?Path.Combine(Root,"Thumbs",Path.GetFileNameWithoutExtension(dst)+".jpg"):dst};Groups[group].Add(entry);return true;
+   entry=new Entry{Path=dst,Name=Display(dst),Motion=video,Thumb=video?Path.Combine(Root,"Thumbs",Path.GetFileNameWithoutExtension(dst)+".jpg"):dst};return true;
   }catch(Exception e){error=e.Message;return false;}}
  }
  // A single mapping keeps pointer and keyboard navigation consistent.
@@ -270,9 +290,12 @@ namespace JoyWallpaper {
    }
   }
   internal static int Wrap(int index,int count,int delta){return count<=0?0:(index+delta+count)%count;}
-  internal const int BrowseMs=230, CategoryMs=270;
-  // The center card uses 90% of the work area, leaving a 5% gutter on each side.
-  internal const double CenterScale=.90;
+  internal const int BrowseMs=125, CategoryMs=190;
+  internal const double CardSpacing=.805, SideScale=.72;
+  internal static double ScaleAt(double distance){return CenterScale-(CenterScale-SideScale)*Math.Min(1,Math.Abs(distance));}
+  internal static int IndexAt(long slot,int count){if(count<=0)return 0;long mod=slot%count;return (int)(mod<0?mod+count:mod);}
+  // A continuous separated track: adjacent half-widths total at most .79 W. The .805 W pitch always leaves a positive gap.
+  internal const double CenterScale=.86;
   internal static double Gutter(double width){return Math.Max(0,width*(1-CenterScale)/2);}
   internal static double ArrowSize(double width){return Math.Max(0,Math.Min(36,Gutter(width)-8));}
   internal static bool CanBrowse(bool overview,int count){return overview&&count>1;}
@@ -284,7 +307,7 @@ namespace JoyWallpaper {
     &&ForKey(Key.Enter)==NavigationAction.None&&ForKey(Key.Escape)==NavigationAction.None
     &&Wrap(0,3,-1)==2&&Wrap(2,3,1)==0&&Wrap(0,0,1)==0&&Wrap(0,1,1)==0
     &&CanBrowse(true,2)&&!CanBrowse(true,1)&&!CanBrowse(true,0)&&!CanBrowse(false,3)
-    &&Math.Abs(Gutter(1366)-68.3)<.01&&ArrowSize(640)<=Gutter(640)&&ArrowSize(800)<=Gutter(800)&&ArrowSize(1920)<=Gutter(1920)&&ArrowSize(1366)==36;
+    &&Math.Abs(Gutter(1366)-95.62)<.01&&CardSpacing>(CenterScale+SideScale)/2&&ArrowSize(640)<=Gutter(640)&&ArrowSize(800)<=Gutter(800)&&ArrowSize(1920)<=Gutter(1920)&&ArrowSize(1366)==36;
   }
  }
  class Selector:Window {
@@ -302,18 +325,18 @@ namespace JoyWallpaper {
    status=new TextBlock{Foreground=BrushOf("#ffd69c"),FontSize=13,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,12),IsHitTestVisible=false};ui.Children.Add(status);
    // Keep status and empty-state text readable over light wallpapers without dimming the desktop.
    foreach(var label in new[]{caption,indicator,status})label.Effect=new System.Windows.Media.Effects.DropShadowEffect{Color=Colors.Black,ShadowDepth=0,BlurRadius=8,Opacity=.9};
-   category=CompactButton(MakeButton("\u2191 Live"));category.VerticalAlignment=VerticalAlignment.Top;category.HorizontalAlignment=HorizontalAlignment.Center;category.Margin=new Thickness(0,12,0,0);category.ToolTip="Switch between static and live wallpapers";category.Click+=(s,e)=>Switch(1-group);ui.Children.Add(category);
-   add=CompactButton(StyledButton("+ Add","#facc15","#142031","#facc15",false));add.VerticalAlignment=VerticalAlignment.Top;add.HorizontalAlignment=HorizontalAlignment.Right;add.Margin=new Thickness(0,12,16,0);add.ToolTip="Add wallpaper";add.Click+=(s,e)=>Import();ui.Children.Add(add);
+   category=ToolbarButton(MakeButton("\u2191 Live"));category.VerticalAlignment=VerticalAlignment.Top;category.HorizontalAlignment=HorizontalAlignment.Center;category.Margin=new Thickness(0,12,0,0);category.ToolTip="Switch between static and live wallpapers";category.Click+=(s,e)=>Switch(1-group);ui.Children.Add(category);
+   add=ToolbarButton(StyledButton("+ Add","#facc15","#142031","#facc15",false));add.VerticalAlignment=VerticalAlignment.Top;add.HorizontalAlignment=HorizontalAlignment.Right;add.Margin=new Thickness(0,12,16,0);add.ToolTip="Add wallpaper";add.Click+=(s,e)=>Import();ui.Children.Add(add);
    var toolbarLeft=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(16,12,0,0)};ui.Children.Add(toolbarLeft);
-   manage=CompactButton(MakeButton("\u2630 Manage"));manage.ToolTip="Library and archive";manage.Click+=(s,e)=>Manage();toolbarLeft.Children.Add(manage);
-   slideshowToggle=CompactButton(MakeButton("Slideshow"));slideshowToggle.Margin=new Thickness(7,0,0,0);slideshowToggle.ToolTip="Automatic wallpaper rotation";toolbarLeft.Children.Add(slideshowToggle);CreateSlideshowPanel();
-   info=CompactButton(MakeButton("\u24d8"));info.Width=32;info.Padding=new Thickness(0);info.FontSize=16;info.Margin=new Thickness(7,0,0,0);info.ToolTip="JoySpark controls";System.Windows.Automation.AutomationProperties.SetName(info,"Controls");toolbarLeft.Children.Add(info);
+   manage=ToolbarButton(MakeButton("\u2630 Manage"));manage.ToolTip="Library and archive";manage.Click+=(s,e)=>Manage();toolbarLeft.Children.Add(manage);
+   slideshowToggle=ToolbarButton(MakeButton("Slideshow"));slideshowToggle.Margin=new Thickness(7,0,0,0);slideshowToggle.ToolTip="Automatic wallpaper rotation";toolbarLeft.Children.Add(slideshowToggle);CreateSlideshowPanel();
+   info=ToolbarButton(MakeButton("\u24d8"));info.Width=26;info.Padding=new Thickness(0);info.FontSize=14;info.Margin=new Thickness(7,0,0,0);info.ToolTip="JoySpark controls";System.Windows.Automation.AutomationProperties.SetName(info,"Controls");toolbarLeft.Children.Add(info);
    helpPanel=new Border{Background=BrushOf("#f0162334"),BorderBrush=BrushOf("#7388a1"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),Padding=new Thickness(16,13,16,13),Width=322,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(16,50,0,0),Visibility=Visibility.Collapsed};
    var hints=new StackPanel();hints.Children.Add(MenuText("CONTROLS",12,"#facc15",true));foreach(string line in new[]{"Alt + W (default)     Change in tray menu","\u2190 / A   \u2192 / D     Browse wallpapers","\u2191 / W   \u2193 / S     Switch static / live","Mouse     Hover over card sides for arrows","Enter     Apply selected wallpaper","Esc     Cancel","Delete     Remove selected copy"}){var hint=MenuText(line,13,"#e4edf8");hint.Margin=new Thickness(0,8,0,0);hints.Children.Add(hint);}helpPanel.Child=hints;Panel.SetZIndex(helpPanel,100);ui.Children.Add(helpPanel);
    info.Click+=(s,e)=>{slideshowPanel.Visibility=Visibility.Collapsed;helpPanel.Visibility=helpPanel.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;};
    slideshowToggle.Click+=(s,e)=>{helpPanel.Visibility=Visibility.Collapsed;refreshSlideshow();slideshowPanel.Visibility=slideshowPanel.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;};
 
-   PreviewKeyDown+=OnKey;Closing+=(s,e)=>{if(applying){e.Cancel=true;return;}if(!closing&&!importing){e.Cancel=true;Cancel();}};Deactivated+=(s,e)=>{if(!importing&&!closing&&!applying)Cancel();};Closed+=(s,e)=>{StopPreview();lock(imageLock){loadClosed=true;imageJobs.Clear();}bitmapCache.Clear();bitmapLru.Clear();foreach(var a in Manager.Groups)foreach(var ent in a){ent.Bitmap=null;ent.Card=null;ent.Content=null;ent.Scale=null;ent.Translate=null;}closed();};
+   PreviewKeyDown+=OnKey;PreviewKeyUp+=OnKeyUp;Closing+=(s,e)=>{if(applying||importing){e.Cancel=true;return;}if(!closing){e.Cancel=true;Cancel();}};Deactivated+=(s,e)=>{if(!importing&&!closing&&!applying)Cancel();};Closed+=(s,e)=>{InterruptNavigation(false);StopPreview();lock(imageLock){loadClosed=true;imageJobs.Clear();}bitmapCache.Clear();bitmapLru.Clear();foreach(var ent in realized.ToArray())ReleaseCard(ent);closed();};
    Position(false,0);Loaded+=(s,e)=>{Activate();Focus();Dispatcher.BeginInvoke(new Action(()=>Position(true,300)),DispatcherPriority.ApplicationIdle);};
   }
   void CreateSlideshowPanel(){
@@ -344,7 +367,7 @@ namespace JoyWallpaper {
     lock(workLock){work.Enqueue(Tuple.Create(entry,image));if(workerRunning)return;workerRunning=true;}
     var worker=new Thread(delegate(){while(true){
      Tuple<Entry,Image> task;lock(workLock){if(work.Count==0){workerRunning=false;return;}task=work.Dequeue();}
-     try{if(!File.Exists(task.Item1.Thumb))VideoThumb.TryCreate(task.Item1.Path,task.Item1.Thumb);if(File.Exists(task.Item1.Thumb)){var bitmap=Manager.LoadImage(task.Item1.Thumb,220);Dispatcher.BeginInvoke(new Action(delegate{if(!closing&&editing)task.Item2.Source=bitmap;}),DispatcherPriority.Background);}}catch{}
+     try{if(task.Item1.Motion&&!task.Item1.Project&&!File.Exists(task.Item1.Thumb))VideoThumb.TryCreate(task.Item1.Path,task.Item1.Thumb);if(File.Exists(task.Item1.Thumb)){var bitmap=Manager.LoadImage(task.Item1.Thumb,220);Dispatcher.BeginInvoke(new Action(delegate{if(!closing&&editing)task.Item2.Source=bitmap;}),DispatcherPriority.Background);}}catch{}
     }});worker.IsBackground=true;worker.SetApartmentState(ApartmentState.STA);worker.Start();
    };
    Action appendCards=delegate{
@@ -355,7 +378,7 @@ namespace JoyWallpaper {
       var entry=candidates[at];var tile=new System.Windows.Controls.Primitives.ToggleButton{Content=null,Width=202,Height=119,Margin=new Thickness(0,0,8,8),Padding=new Thickness(0),BorderThickness=new Thickness(0),Background=Brushes.Transparent,FocusVisualStyle=null,IsChecked=staged.Contains(entry.Path),Cursor=Cursors.Hand,ToolTip=entry.Name};System.Windows.Automation.AutomationProperties.SetName(tile,entry.Name);
       var edge=new Border{Background=BrushOf("#172638"),CornerRadius=new CornerRadius(9),BorderThickness=new Thickness(2),Padding=new Thickness(2)};tile.Content=edge;var pic=new Grid{ClipToBounds=true};edge.Child=pic;
       var art=new Image{Stretch=Stretch.UniformToFill};pic.Children.Add(art);
-      string thumbnail=entry.Motion?entry.Thumb:entry.Path;try{if(!String.IsNullOrEmpty(thumbnail)&&File.Exists(thumbnail))art.Source=Manager.LoadImage(thumbnail,220);else if(entry.Motion)queueThumb(entry,art);}catch{}
+      queueThumb(entry,art);
       var shade=new Border{Background=BrushOf("#bb08121f"),Height=29,VerticalAlignment=VerticalAlignment.Bottom,IsHitTestVisible=false};pic.Children.Add(shade);
       var label=MenuText((entry.Motion?"▶ ":"")+entry.Name,10,"#eff6ff",true);label.TextTrimming=TextTrimming.CharacterEllipsis;label.VerticalAlignment=VerticalAlignment.Bottom;label.Margin=new Thickness(7,0,7,7);label.IsHitTestVisible=false;pic.Children.Add(label);
       var badge=MenuText("✓",15,"#facc15",true);badge.VerticalAlignment=VerticalAlignment.Top;badge.HorizontalAlignment=HorizontalAlignment.Right;badge.Margin=new Thickness(5);badge.IsHitTestVisible=false;pic.Children.Add(badge);
@@ -399,6 +422,116 @@ namespace JoyWallpaper {
    Directory.CreateDirectory(directory);slideshowPanel.Visibility=Visibility.Visible;
    renderSlideshowImage(Path.Combine(directory,"01-Slideshow.png"));
    previewShowCustom();previewSelectSamples();renderSlideshowImage(Path.Combine(directory,"02-Custom.png"));
+  }
+  public bool CarouselStressCheck(){
+   manualNavigationClock=true;previewSuppressed=true;StopPreview();
+   var watch=Stopwatch.StartNew();int totalSteps=0,totalFrames=0,verticalFrames=0;
+   int width=Math.Max(1,(int)W),height=Math.Max(1,(int)H);
+   ui.Measure(new Size(width,height));ui.Arrange(new Rect(0,0,width,height));ui.UpdateLayout();
+   var raster=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+   Action preload=delegate{
+    foreach(var item in Manager.Groups[group])if(!String.IsNullOrEmpty(item.Thumb)&&File.Exists(item.Thumb)){var picture=Manager.LoadImage(item.Thumb,item.Motion?480:(int)Math.Min(W,1240));CacheBitmap(item.Thumb,picture);}
+    EnsureNearby();foreach(var visual in slots.Values){BitmapSource cached;if(bitmapCache.TryGetValue(visual.Thumb,out cached))SetCardBitmap(visual,cached);}
+   };
+   Func<bool> unique=delegate{return realized.Select(card=>card.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()==realized.Count;};
+   // Synthetic wallpapers have a unique central stripe and a contrasting
+   // border. Inspect the actual raster, not only card indices/transforms.
+   var patterns=new Dictionary<string,BitmapSource>();
+   var colors=new Dictionary<string,int>();var intervals=new List<long>();var row=new byte[width*4];int patternFrames=0;
+   for(int id=0;id<25;id++){
+    int red=44+(id%5)*42,green=60+(id/5)*36,blue=180;int key=(red<<16)|(green<<8)|blue;
+    var data=new byte[64*64*4];for(int y=0;y<64;y++)for(int x=0;x<64;x++){
+     int off=(y*64+x)*4;bool stripe=y>=12&&y<52;data[off]=(byte)(stripe?blue:24);data[off+1]=(byte)(stripe?green:28);data[off+2]=(byte)(stripe?red:36);data[off+3]=255;
+    }
+    string name="fixture-"+id;var art=BitmapSource.Create(64,64,96,96,PixelFormats.Bgra32,null,data,64*4);art.Freeze();patterns.Add(name,art);colors.Add(name,key);
+   }
+   Action showPatterns=delegate{foreach(var card in realized){BitmapSource art;if(card.Bitmap==null&&patterns.TryGetValue(card.Path,out art))SetCardBitmap(card,art);}};
+   Func<bool> rasterize=delegate{
+    showPatterns();ui.UpdateLayout();raster.Clear();raster.Render(ui);
+    int y=Math.Min(height-1,(int)(H*.527));raster.CopyPixels(new Int32Rect(0,y,width,1),row,width*4,0);
+    if(!unique())return false;
+    foreach(var hidden in realized.Where(c=>c.VisualGroup==group&&c.Card.Visibility==Visibility.Hidden)){
+     double distance=hidden.VisualSlot-visualPosition;if(Math.Abs(distance*SelectorNavigation.CardSpacing*W)-W*SelectorNavigation.ScaleAt(distance)*.5<W*.5)return false;
+    }
+    var ordered=realized.Where(c=>c.VisualGroup==group&&c.Card.Visibility==Visibility.Visible).OrderBy(c=>c.Translate.X).ToArray();
+    double edge=Double.NegativeInfinity;
+    var visible=new Dictionary<int,Tuple<double,double>>();
+    foreach(var card in ordered){
+     double left=W*.5+card.Translate.X-W*card.Scale.ScaleX*.5,right=left+W*card.Scale.ScaleX;
+     if(left<edge+W*.012)return false;edge=right;
+     int key;if(colors.TryGetValue(card.Path,out key)&&right>0&&left<width)visible.Add(key,Tuple.Create(Math.Max(0,left),Math.Min(width,right)));
+    }
+    if(visible.Count==0)return false;
+    var runs=new Dictionary<int,int>();var lengths=new Dictionary<int,int>();int previous=-1;
+    for(int x=0;x<width;x++){
+     int off=x*4,key=(row[off+2]<<16)|(row[off+1]<<8)|row[off];
+     if(row[off+3]!=255||!colors.ContainsValue(key)){previous=-1;continue;}
+     if(!visible.ContainsKey(key))return false;
+     if(key!=previous){int count;runs.TryGetValue(key,out count);runs[key]=count+1;}
+     int pixels;lengths.TryGetValue(key,out pixels);lengths[key]=pixels+1;previous=key;
+    }
+    foreach(var pair in visible){
+     double expected=pair.Value.Item2-pair.Value.Item1;int got;lengths.TryGetValue(pair.Key,out got);
+     int count;runs.TryGetValue(pair.Key,out count);
+     if(expected>5&&(Math.Abs(got-expected)>5||count!=1))return false;
+    }
+    patternFrames++;return true;
+   };
+   Func<int,bool> vertical=delegate(int wanted){
+    Switch(wanted);if(!verticalActive)return group==wanted;
+    bool good=true,sawBoth=false,sawProgress=false;int frames=0;long prev=watch.ElapsedMilliseconds,begin=prev;
+    var frame=new DispatcherFrame();var timer=new DispatcherTimer(DispatcherPriority.Render){Interval=TimeSpan.FromMilliseconds(15)};
+    timer.Tick+=(s,e)=>{
+     try{long now=watch.ElapsedMilliseconds;AdvanceNavigationFrame(Math.Max(1,now-prev));prev=now;frames++;
+      ui.UpdateLayout();raster.Clear();raster.Render(ui);if(!unique())good=false;
+      if(verticalActive&&verticalOutgoing.Count>0&&slots.Count>0){
+       sawBoth=true;
+       if(verticalProgress>0&&verticalProgress<1&&slots.Values.All(v=>Math.Abs(v.Translate.Y-H*.027)>.01)&&verticalOutgoing.All(v=>Math.Abs(v.Translate.Y-H*.027)>.01))sawProgress=true;
+      }
+      if(!Navigating||!good||now-begin>5000){timer.Stop();frame.Continue=false;}
+     }catch(Exception ex){Manager.Log("Vertical carousel error: "+ex);good=false;timer.Stop();frame.Continue=false;}
+    };
+    timer.Start();Dispatcher.PushFrame(frame);timer.Stop();verticalFrames+=frames;
+    return good&&sawBoth&&sawProgress&&frames>=4&&group==wanted&&!verticalActive&&verticalOutgoing.Count==0&&realized.All(v=>v.VisualGroup==group);
+   };
+   Func<int,int,bool> run=delegate(int count,int direction){
+    int expected=selected,presented=0,frameCount=0;bool good=true;long prev=watch.ElapsedMilliseconds;
+    var frame=new DispatcherFrame();var timer=new DispatcherTimer(DispatcherPriority.Render){Interval=TimeSpan.FromMilliseconds(15)};
+    long begin=watch.ElapsedMilliseconds;int oldSteps=completedSteps;
+    timer.Tick+=(s,e)=>{
+     try{
+      long now=watch.ElapsedMilliseconds;intervals.Add(Math.Max(1,now-prev));showPatterns();AdvanceNavigationFrame(Math.Max(1,now-prev));prev=now;frameCount++;
+      if(!rasterize()||realized.Count>Math.Min(Count(),6))good=false;
+      foreach(var card in realized){if(card.Card.Opacity<.999||card.Scale.ScaleX<SelectorNavigation.SideScale-.001||card.Scale.ScaleX>SelectorNavigation.CenterScale+.001)good=false;}
+      if(selected!=expected){expected=SelectorNavigation.Wrap(expected,Count(),direction);presented++;if(selected!=expected)good=false;
+       Entry shown;if(!slots.TryGetValue(presentedSlot,out shown)||shown.Bitmap==null||Math.Abs(shown.Translate.X)>SelectorNavigation.CardSpacing*W*.51)good=false;
+      }
+      if(!Navigating||!good||now-begin>12000){timer.Stop();frame.Continue=false;}
+     }catch(Exception ex){Manager.Log("Rendered carousel error: "+ex);good=false;timer.Stop();frame.Continue=false;}
+    };
+    timer.Start();Dispatcher.PushFrame(frame);timer.Stop();totalFrames+=frameCount;totalSteps+=completedSteps-oldSteps;
+    return good&&presented==count&&completedSteps-oldSteps==count&&frameCount>=count*4;
+   };
+   Position(true,0);preload();
+   if(group!=0&&!vertical(0))return false;preload();
+   if(!vertical(1))return false;preload();if(!vertical(0))return false;
+   var original=Manager.Groups[0];
+   var fixture=patterns.Keys.Select(path=>new Entry{Path=path,Name=path}).ToList();
+   FadeNavigation(previousNav,false,0);FadeNavigation(nextNav,false,0);
+   foreach(int n in new[]{1,2,3,5,25}){
+    Manager.Groups[0]=fixture.Take(n).ToList();selected=0;ResetSlots();Position(true,0);showPatterns();if(!unique()||!rasterize())return false;
+    if(n==1){Move(1);if(Navigating||selected!=0||realized.Count!=1)return false;continue;}
+    int first=selected;for(int i=0;i<5;i++)Move(1);if(selected!=first||!run(5,1))return false;
+    for(int i=0;i<7;i++)Move(-1);if(!run(7,-1))return false;
+    for(int i=0;i<40;i++)Move(-1,true);if(!run(1,-1))return false;
+    for(int i=0;i<40;i++)Move(1,true);Move(-1);if(!run(1,-1))return false;
+    Move(1);Move(1);AdvanceNavigationFrame(20);AdvanceNavigationFrame(45);AdvanceNavigationFrame(45);
+    int visible=selected;long position=presentedSlot;InterruptNavigation(false);
+    if(selected!=visible||centerSlot!=position||Navigating)return false;Position(true,0);
+   }
+   Manager.Groups[0]=original;selected=0;ResetSlots();Position(true,0);
+   intervals.Sort();Manager.Log("PASS rendered unique carousel: "+totalSteps+" horizontal steps, "+totalFrames+" horizontal rasterized frames, "+patternFrames+" validated stripe frames, "+verticalFrames+" vertical frames, 1/2/3/5/25-item wrap/hold/reversal/centered Enter; elapsed "+watch.ElapsedMilliseconds+" ms; offscreen raster tick median "+intervals[intervals.Count/2]+" ms, p95 "+intervals[(int)((intervals.Count-1)*.95)]+" ms (not monitor FPS)");StopPreview();
+   return true;
   }
   public void SaveNavigationPreviewImages(string directory){
    Directory.CreateDirectory(directory);Position(true,0);StopPreview();
@@ -468,7 +601,8 @@ namespace JoyWallpaper {
     }else{FadeNavigation(zone,false,0);zone.Visibility=Visibility.Collapsed;}
    }
   }
-  Button CompactButton(Button b){b.MinHeight=32;b.Height=32;b.FontSize=12;b.Padding=new Thickness(10,4,10,4);return b;}
+  Button ToolbarButton(Button b){b.MinHeight=26;b.Height=26;b.FontSize=10.5;b.Padding=new Thickness(8,2,8,2);b.Opacity=.79;return b;}
+  Button CompactButton(Button b){b.MinHeight=29;b.Height=29;b.FontSize=11;b.Padding=new Thickness(9,3,9,3);return b;}
   Button MakeButton(string t){return StyledButton(t,"#233449","#eaf0f8","#40556f",false);}
   Button StyledButton(string text,string bg,string fg,string stroke,bool focus){
    var b=new Button{Content=text,FontFamily=new FontFamily("Segoe UI"),FontSize=13,FontWeight=FontWeights.SemiBold,MinHeight=40,Padding=new Thickness(16,8,16,8),Foreground=BrushOf(fg),Background=BrushOf(bg),BorderBrush=BrushOf(stroke),BorderThickness=new Thickness(1),Focusable=focus,Cursor=Cursors.Hand};
@@ -486,117 +620,278 @@ namespace JoyWallpaper {
   readonly HashSet<Entry> realized=new HashSet<Entry>();
   readonly Dictionary<string,BitmapSource> bitmapCache=new Dictionary<string,BitmapSource>(StringComparer.OrdinalIgnoreCase);
   readonly LinkedList<string> bitmapLru=new LinkedList<string>();
-  readonly LinkedList<Entry> imageJobs=new LinkedList<Entry>();readonly HashSet<Entry> imageInFlight=new HashSet<Entry>();
+  readonly LinkedList<Entry> imageJobs=new LinkedList<Entry>();readonly HashSet<string> imageInFlight=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   readonly object imageLock=new object();HashSet<string> wantedPaths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);bool imageWorker,loadClosed;
-  int renderedGroup=-1,renderedIndex=0;
+  int renderedGroup=-1;
+  bool renderedOverview;
+  readonly Dictionary<long,Entry> slots=new Dictionary<long,Entry>();
+  int slotGroup=-1,slotCount=-1;long centerSlot,presentedSlot;double visualPosition;
+  // Explicit key presses accumulate a signed travel target (constant memory), while auto-repeat retains only one pending step.
+  int pendingTaps,pendingRepeat,stepDirection;double stepProgress,waitForPosterMs,stepDuration;bool navigationHook,manualNavigationClock,previewSuppressed;
+  TimeSpan lastRenderTime;int completedSteps,renderedFrames;
+  bool verticalActive;double verticalProgress;int verticalDirection,verticalFromGroup,verticalFromSelected,pendingCategory=-1;long verticalFromSlot;
+  readonly List<Entry> verticalOutgoing=new List<Entry>();
+  bool Navigating{get{return verticalActive||stepDirection!=0||pendingTaps!=0||pendingRepeat!=0||navigationHook;}}
   Button info;Border helpPanel;
   void CacheBitmap(string p,BitmapSource img){
    bitmapCache[p]=img;bitmapLru.Remove(p);bitmapLru.AddFirst(p);
    while(bitmapLru.Count>10){string tail=bitmapLru.Last.Value;bitmapLru.RemoveLast();bitmapCache.Remove(tail);}
   }
   void SetCardBitmap(Entry e,BitmapSource img){
-   if(e.Content==null)return;e.Bitmap=img;
+   if(e.Content==null)return;e.Bitmap=img;e.ImageSettled=true;
    if(e.Content.Children.Count>0&&e.Content.Children[0] is Image){((Image)e.Content.Children[0]).Source=img;return;}
    if(e.Content.Children.Count>0&&e.Content.Children[0] is TextBlock)e.Content.Children.RemoveAt(0);
    e.Content.Children.Insert(0,new Image{Source=img,Stretch=Stretch.UniformToFill});
   }
   void QueueCardImage(Entry e,bool priority){
-   if(e.Content==null||e.Bitmap!=null||String.IsNullOrEmpty(e.Thumb))return;
+   if(e.Content==null||e.ImageSettled||e.Bitmap!=null)return;
+   if(String.IsNullOrEmpty(e.Thumb)){e.ImageSettled=true;return;}
    BitmapSource cached;if(bitmapCache.TryGetValue(e.Thumb,out cached)){CacheBitmap(e.Thumb,cached);SetCardBitmap(e,cached);return;}
    lock(imageLock){
-    if(loadClosed||imageInFlight.Contains(e))return;var prior=imageJobs.Find(e);if(prior!=null){if(priority){imageJobs.Remove(prior);imageJobs.AddFirst(e);}return;}
+    if(loadClosed||imageInFlight.Contains(e.Thumb))return;var prior=imageJobs.First;while(prior!=null&&!String.Equals(prior.Value.Thumb,e.Thumb,StringComparison.OrdinalIgnoreCase))prior=prior.Next;
+    if(prior!=null){if(priority){imageJobs.Remove(prior);imageJobs.AddFirst(e);}return;}
     if(priority)imageJobs.AddFirst(e);else imageJobs.AddLast(e);
     if(imageWorker)return;imageWorker=true;
    }
    var th=new Thread(delegate(){while(true){
-    Entry job;bool wanted;lock(imageLock){if(loadClosed||imageJobs.Count==0){imageWorker=false;return;}job=imageJobs.First.Value;imageJobs.RemoveFirst();wanted=wantedPaths.Contains(job.Path);if(wanted)imageInFlight.Add(job);}
+    Entry job;bool wanted;lock(imageLock){if(loadClosed||imageJobs.Count==0){imageWorker=false;return;}job=imageJobs.First.Value;imageJobs.RemoveFirst();wanted=wantedPaths.Contains(job.Path);if(wanted)imageInFlight.Add(job.Thumb);}
     if(!wanted)continue;
     BitmapSource img=null;
     try{if(!File.Exists(job.Thumb)&&job.Motion&&!job.Project)VideoThumb.TryCreate(job.Path,job.Thumb);if(File.Exists(job.Thumb))img=Manager.LoadImage(job.Thumb,job.Motion?480:(int)Math.Min(W,1240));}catch{}
     BitmapSource finished=img;
     try{Dispatcher.BeginInvoke(new Action(delegate(){
-     lock(imageLock){imageInFlight.Remove(job);}if(closing||loadClosed||finished==null)return;CacheBitmap(job.Thumb,finished);
-     if(job.Content!=null&&realized.Contains(job))SetCardBitmap(job,finished);
-    }),DispatcherPriority.Background);}catch{lock(imageLock){imageInFlight.Remove(job);}}
+     lock(imageLock){imageInFlight.Remove(job.Thumb);}if(closing||loadClosed)return;if(finished!=null)CacheBitmap(job.Thumb,finished);
+     foreach(var shown in realized.Where(v=>String.Equals(v.Thumb,job.Thumb,StringComparison.OrdinalIgnoreCase)).ToArray()){
+      if(finished!=null)SetCardBitmap(shown,finished);else shown.ImageSettled=true;
+     }
+    }),DispatcherPriority.Background);}catch{lock(imageLock){imageInFlight.Remove(job.Thumb);}}
    }});
    th.IsBackground=true;th.SetApartmentState(ApartmentState.STA);th.Start();
   }
-  void ReleaseCard(Entry e){if(e.Card!=null)field.Children.Remove(e.Card);realized.Remove(e);e.Card=null;e.Content=null;e.Scale=null;e.Translate=null;e.Bitmap=null;}
-  bool WasNear(Entry e){
-   if(renderedGroup<0)return false;var list=Manager.Groups[renderedGroup];int at=list.IndexOf(e);
-   return at>=0&&Math.Abs(Slot(at,list.Count,Math.Min(renderedIndex,Math.Max(0,list.Count-1))))<=1;
+  void ReleaseCard(Entry e){
+   if(e.Card!=null)field.Children.Remove(e.Card);realized.Remove(e);Entry old;if(slots.TryGetValue(e.VisualSlot,out old)&&Object.ReferenceEquals(old,e))slots.Remove(e.VisualSlot);
+   e.Card=null;e.Content=null;e.Scale=null;e.Translate=null;e.Bitmap=null;
   }
-  HashSet<Entry> Nearby(){
-   var result=new HashSet<Entry>();var list=Manager.Groups[group];if(list.Count==0)return result;
-   foreach(int k in new[]{0,-1,1,-2,2})result.Add(list[(selected+k+list.Count*2)%list.Count]);return result;
+  int Count(){return Manager.Groups[group].Count;}
+  Entry CenterVisual(){Entry e;return slots.TryGetValue(centerSlot,out e)?e:null;}
+  void ResetSlots(){
+   foreach(var e in realized.ToArray())ReleaseCard(e);slots.Clear();centerSlot=presentedSlot=selected;visualPosition=centerSlot;slotGroup=group;slotCount=Count();
+  }
+  void EnsureSlots(long center,int direction){
+   int count=Count();var current=realized.Where(v=>v.VisualGroup==group).ToArray();
+   if(count==0){foreach(var e in current)ReleaseCard(e);return;}
+   // Each asset owns exactly one card. Choose its closest unwrapped slot.
+   // On a three/four/five item wrap, the recycled card switches slots ONLY
+   // when both positions are beyond the visible viewport.
+   var desired=new List<long>();var used=new HashSet<int>();
+   Action<long> add=slot=>{if(used.Add(SelectorNavigation.IndexAt(slot,count)))desired.Add(slot);};
+   add(center);if(direction!=0)add(center+direction);
+   if(count==2&&direction==0){
+    var former=current.FirstOrDefault(v=>v.VisualSlot!=center);
+    int side=former==null?1:Math.Sign(former.VisualSlot-center);add(center+(side==0?1:side));
+   }else if(count>1){
+    var candidates=Enumerable.Range(-3,7).Select(x=>center+x).OrderBy(x=>Math.Abs(x-visualPosition))
+     .ThenBy(x=>direction<0?x:-x);
+    int limit=Math.Min(count,direction==0?5:6);
+    foreach(var candidate in candidates){if(desired.Count>=limit)break;add(candidate);}
+   }
+   foreach(var visual in current)if(!used.Contains(visual.VisualIndex))ReleaseCard(visual);
+   var byIndex=realized.Where(v=>v.VisualGroup==group).ToDictionary(v=>v.VisualIndex,v=>v);
+   slots.Clear();
+   foreach(long slot in desired){
+    int index=SelectorNavigation.IndexAt(slot,count);Entry visual;
+    if(!byIndex.TryGetValue(index,out visual)){
+     var item=Manager.Groups[group][index];
+     visual=new Entry{Path=item.Path,Name=item.Name,Thumb=item.Thumb,PreviewPath=item.PreviewPath,Motion=item.Motion,Project=item.Project,VisualSlot=slot,VisualGroup=group,VisualIndex=index};
+     CreateCard(visual);
+     visual.Translate.Y=H*.027+(verticalActive?verticalDirection*(1-VerticalEase(verticalProgress))*H:0);
+     visual.Translate.X=(slot-visualPosition)*SelectorNavigation.CardSpacing*W;
+     visual.Scale.ScaleX=visual.Scale.ScaleY=SelectorNavigation.ScaleAt(slot-visualPosition);
+    }else if(visual.VisualSlot!=slot){
+     // Same asset, same visual and bitmap; retarget only outside the visible
+     // region. With two assets the visible side is chosen for the identical
+     // previous/next destination, so even this short collection never jumps.
+     visual.VisualSlot=slot;visual.Translate.X=(slot-visualPosition)*SelectorNavigation.CardSpacing*W;
+     visual.Scale.ScaleX=visual.Scale.ScaleY=SelectorNavigation.ScaleAt(slot-visualPosition);
+    }
+    slots.Add(slot,visual);
+   }
+   lock(imageLock){wantedPaths=new HashSet<string>(realized.Select(v=>v.Path),StringComparer.OrdinalIgnoreCase);}
+   Entry focus;if(slots.TryGetValue(center+direction,out focus))QueueCardImage(focus,true);
+   foreach(var visual in slots.Values.OrderBy(v=>Math.Abs(v.VisualSlot-center)))QueueCardImage(visual,false);
   }
   void EnsureNearby(){
-   var wanted=Nearby();lock(imageLock){wantedPaths=new HashSet<string>(wanted.Select(x=>x.Path),StringComparer.OrdinalIgnoreCase);}
-   foreach(var old in realized.ToArray())if(!wanted.Contains(old)&&(!WasNear(old)||old.Card.Opacity<=.02))ReleaseCard(old);
-   if(Count()==0)return;
-   var list=Manager.Groups[group];foreach(int offset in new[]{0,-1,1,-2,2}){
-    var e=list[(selected+offset+list.Count*2)%list.Count];
-    if(e.Card==null){CreateCard(e);if(renderedGroup>=0){
-     int previous=renderedGroup==group?Slot(list.IndexOf(e),list.Count,Math.Min(renderedIndex,list.Count-1)):0;int n=Math.Abs(previous);
-     e.Translate.X=renderedGroup==group?Math.Sign(previous)*(n==1?.445:n>=2?.68:0)*W:0;e.Translate.Y=renderedGroup==group?H*.027:(group==1?-H:H);e.Scale.ScaleX=e.Scale.ScaleY=n==0?.90:n==1?.54:.36;
-    }}
-    if(offset==0&&e.Motion&&e.Bitmap==null&&!String.IsNullOrEmpty(e.Thumb)&&File.Exists(e.Thumb)){
-     try{var poster=Manager.LoadImage(e.Thumb,480);CacheBitmap(e.Thumb,poster);SetCardBitmap(e,poster);}catch{}
-    }
-    QueueCardImage(e,offset==0);
-   }
+   if(slotGroup!=group||slotCount!=Count()||SelectorNavigation.IndexAt(centerSlot,Count())!=selected)ResetSlots();
+   EnsureSlots(centerSlot,0);
   }
-  void TrimNearby(){var wanted=Nearby();foreach(var e in realized.ToArray())if(!wanted.Contains(e))ReleaseCard(e);}
+  void TrimNearby(){if(!Navigating)EnsureSlots(centerSlot,0);}
   void CreateCard(Entry e){
-   if(e.Card!=null)return;var border=new Border{Width=W,Height=H,Background=BrushOf("#15263c"),RenderTransformOrigin=new Point(.5,.5),Opacity=0,CornerRadius=new CornerRadius(16),ClipToBounds=true};
-   var grid=new Grid();border.Child=grid;e.Content=grid;var transforms=new TransformGroup();e.Scale=new ScaleTransform(.64,.64);e.Translate=new TranslateTransform();transforms.Children.Add(e.Scale);transforms.Children.Add(e.Translate);border.RenderTransform=transforms;e.Card=border;
+   if(e.Card!=null)return;var border=new Border{Width=W,Height=H,Background=BrushOf("#15263c"),RenderTransformOrigin=new Point(.5,.5),Opacity=1,CornerRadius=new CornerRadius(16),ClipToBounds=true,Clip=overviewClip};
+   RenderOptions.SetBitmapScalingMode(border,BitmapScalingMode.HighQuality);
+   var grid=new Grid();border.Child=grid;e.Content=grid;var transforms=new TransformGroup();
+   e.Scale=new ScaleTransform(SelectorNavigation.SideScale,SelectorNavigation.SideScale);e.Translate=new TranslateTransform();transforms.Children.Add(e.Scale);transforms.Children.Add(e.Translate);border.RenderTransform=transforms;e.Card=border;
    var placeholder=new TextBlock{Text="Loading preview",Foreground=BrushOf("#c8d9ed"),FontSize=22,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};grid.Children.Add(placeholder);
    realized.Add(e);field.Children.Add(border);
    BitmapSource cached;if(!String.IsNullOrEmpty(e.Thumb)&&bitmapCache.TryGetValue(e.Thumb,out cached)){CacheBitmap(e.Thumb,cached);SetCardBitmap(e,cached);}
-   else if(renderedGroup<0&&Count()>0&&Object.ReferenceEquals(e,Manager.Groups[group][selected])&&!String.IsNullOrEmpty(e.Thumb)&&File.Exists(e.Thumb)){
-    try{var img=Manager.LoadImage(e.Thumb,e.Motion?480:(int)Math.Min(W,1240));CacheBitmap(e.Thumb,img);SetCardBitmap(e,img);}catch{}
-   }
-   border.MouseLeftButtonUp+=(s,args)=>{if(closing)return;int g=e.Motion?1:0;if(g!=group)return;int i=Manager.Groups[g].IndexOf(e);if(i<0)return;if(i==selected)Commit();else{selected=i;Position(true,SelectorNavigation.BrowseMs);}};
+   border.MouseLeftButtonUp+=(s,args)=>{if(closing||importing||applying||verticalActive||e.VisualGroup!=group)return;
+    long delta=e.VisualSlot-presentedSlot;if(delta==0)Commit();else Move(delta<0?-1:1);
+   };
   }
-
-  int Count(){return Manager.Groups[group].Count;}
-  int Slot(int i,int n,int at){if(n==0)return 0;int d=(i-at+n)%n;return d>n/2?d-n:d;}
-  void Animate(DependencyObject target,DependencyProperty dp,double goal,int ms){
-   if(target is Animatable){var a=(Animatable)target;double from=(double)a.GetValue(dp);a.BeginAnimation(dp,null);a.SetValue(dp,goal);if(ms>0&&Math.Abs(from-goal)>.0005)a.BeginAnimation(dp,new DoubleAnimation(from,goal,TimeSpan.FromMilliseconds(ms)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop});}
-   else if(target is UIElement){var a=(UIElement)target;double from=(double)a.GetValue(dp);a.BeginAnimation(dp,null);a.SetValue(dp,goal);if(ms>0&&Math.Abs(from-goal)>.0005)a.BeginAnimation(dp,new DoubleAnimation(from,goal,TimeSpan.FromMilliseconds(ms)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop});}
-  }
-  void Position(bool overview,int ms){
-   last[group]=selected;EnsureNearby();
-   for(int g=0;g<2;g++){var list=Manager.Groups[g];for(int i=0;i<list.Count;i++){var e=list[i];if(e.Card==null)continue;int d=Slot(i,list.Count,last[g]),n=Math.Abs(d);bool active=g==group;
-    double x=active&&overview?Math.Sign(d)*(n==1?.445:n>=2?.68:0)*W:d*.16*W;
-    double y=active?(overview?H*.027:0):(g==1?-H:H);
-    double scale=active&&overview?(n==0?SelectorNavigation.CenterScale:n==1?.54:.36):active&&i==selected?1:.74;
-    double opacity=active&&overview?(n==0?1:n==1?.78:0):active&&i==selected?1:0;
-    int z=(active?30:0)-n;if(Panel.GetZIndex(e.Card)!=z)Panel.SetZIndex(e.Card,z);e.Card.IsHitTestVisible=active&&overview&&n<=1;if(RenderOptions.GetBitmapScalingMode(e.Card)!=BitmapScalingMode.LowQuality)RenderOptions.SetBitmapScalingMode(e.Card,BitmapScalingMode.LowQuality);
-    var clip=overview?overviewClip:fullClip;if(!Object.ReferenceEquals(e.Card.Clip,clip))e.Card.Clip=clip;
-    Animate(e.Scale,ScaleTransform.ScaleXProperty,scale,ms);Animate(e.Scale,ScaleTransform.ScaleYProperty,scale,ms);Animate(e.Translate,TranslateTransform.XProperty,x,ms);Animate(e.Translate,TranslateTransform.YProperty,y,ms);Animate(e.Card,OpacityProperty,opacity,ms);
-   }}
+  void UpdateIndicator(){
    caption.Text=Count()>0?Manager.Groups[group][selected].Name:"No wallpapers in this category yet";
-   indicator.Text=(group==1?"LIVE":"STATIC")+(Count()>0?" · "+(selected+1)+" / "+Count():"")+"    \u2191 \u2193 Category    \u2190 \u2192 Browse    Enter Apply    Esc Cancel";
-   category.Content=group==0?"\u2191 Live":"\u2193 Static";
-   category.Visibility=add.Visibility=manage.Visibility=info.Visibility=overview?Visibility.Visible:Visibility.Collapsed;UpdateNavigationArrows(overview);indicator.Visibility=Visibility.Collapsed;helpPanel.Visibility=Visibility.Collapsed;caption.Visibility=overview&&Count()==0?Visibility.Visible:Visibility.Collapsed;renderedGroup=group;renderedIndex=selected;
-   if(overview)SchedulePreview(ms);else StopPreview();
+   indicator.Text=(group==1?"LIVE":"STATIC")+(Count()>0?"  •  "+(selected+1)+" / "+Count():"");
+   last[group]=selected;
+  }
+  void RenderCarousel(double position){
+   visualPosition=position;renderedFrames++;
+   foreach(var visual in slots.Values){
+    double distance=visual.VisualSlot-position,d=Math.Abs(distance);
+    double x=distance*SelectorNavigation.CardSpacing*W,scale=SelectorNavigation.ScaleAt(distance);
+    // Cards fully beyond the clipped field need no composition or hit testing.
+    // Keep them realized (poster prefetched), update their pose before revealing.
+    bool onScreen=Math.Abs(x)-W*scale*.5<W*.5+2;
+    if(!onScreen&&visual.Card.Visibility!=Visibility.Hidden)visual.Card.Visibility=Visibility.Hidden;
+    if(onScreen||visual.Card.Visibility!=Visibility.Hidden||Math.Abs(visual.Translate.X)-W*visual.Scale.ScaleX*.5<W*.5+2){
+     if(Math.Abs(visual.Translate.X-x)>.01)visual.Translate.X=x;
+     if(Math.Abs(visual.Scale.ScaleX-scale)>.00005)visual.Scale.ScaleX=visual.Scale.ScaleY=scale;
+    }
+    if(onScreen&&visual.Card.Visibility!=Visibility.Visible)visual.Card.Visibility=Visibility.Visible;
+    // Horizontal track never overlaps: maintain a fixed draw order rather than repainting/reordering the visual tree every frame.
+    bool clickable=onScreen&&d<=1.15;if(visual.Card.IsHitTestVisible!=clickable)visual.Card.IsHitTestVisible=clickable;
+   }
+   // Index follows the card nearest the actual visual center, never the input queue.
+   long visible=(long)Math.Floor(position+.5);
+   if(visible!=presentedSlot){presentedSlot=visible;selected=SelectorNavigation.IndexAt(visible,Count());UpdateIndicator();
+    if(stepDirection!=0&&Count()>=3)EnsureSlots(centerSlot,stepDirection);
+   }
+  }
+  void AttachNavigationClock(){
+   if(navigationHook)return;navigationHook=true;lastRenderTime=TimeSpan.Zero;
+   if(!manualNavigationClock)CompositionTarget.Rendering+=OnNavigationRendering;
+  }
+  void DetachNavigationClock(){
+   if(!navigationHook)return;navigationHook=false;CompositionTarget.Rendering-=OnNavigationRendering;
+  }
+  void OnNavigationRendering(object sender,EventArgs args){
+   var ev=args as RenderingEventArgs;if(ev==null)return;
+   if(lastRenderTime==ev.RenderingTime)return;double elapsed=lastRenderTime==TimeSpan.Zero?16.67:(ev.RenderingTime-lastRenderTime).TotalMilliseconds;
+   lastRenderTime=ev.RenderingTime;AdvanceNavigationFrame(elapsed);
+  }
+  void AdvanceNavigationFrame(double elapsed){
+   if(closing||importing||applying){InterruptNavigation(false);return;}
+   if(verticalActive){AdvanceVertical(elapsed);return;}
+   if(stepDirection==0){
+    if(pendingTaps==0&&pendingRepeat==0){DetachNavigationClock();TrimNearby();if(!previewSuppressed)SchedulePreview(100);return;}
+    bool repeating=pendingTaps==0;
+    if(pendingTaps!=0){stepDirection=Math.Sign(pendingTaps);pendingTaps-=stepDirection;}else{stepDirection=pendingRepeat;pendingRepeat=0;}
+    // With only two wallpapers left/right resolve to the same asset.
+    // Move toward the currently visible unique neighbor instead of cloning or teleporting it.
+    if(Count()==2){var neighbor=slots.Values.FirstOrDefault(v=>v.VisualSlot!=centerSlot);if(neighbor!=null)stepDirection=Math.Sign(neighbor.VisualSlot-centerSlot);}
+    stepProgress=0;waitForPosterMs=0;
+    stepDuration=(repeating||pendingTaps!=0||pendingRepeat!=0)?96:126;
+    EnsureSlots(centerSlot,stepDirection);
+   }
+   Entry target;
+   if(stepProgress==0&&slots.TryGetValue(centerSlot+stepDirection,out target)&&!target.ImageSettled&&target.Bitmap==null&&waitForPosterMs<550){
+    // Never skip a card just because disk/codec work hasn't completed yet.
+    waitForPosterMs+=Math.Max(0,Math.Min(80,elapsed));return;
+   }
+   // Use one render clock with a bounded distance per callback. Normal 60 Hz
+   // advances continuously; a slow/blocked dispatcher cannot teleport a card.
+   stepProgress=Math.Min(1,stepProgress+Math.Max(.001,Math.Min(.19,elapsed/stepDuration)));
+   double p=stepProgress;
+   // Gentle easing without the old hard ease-in/out hesitation. Long bursts
+   // remain linear across boundaries, preserving input speed.
+   if(stepDuration>110)p=p*.70+.30*p*p*(3-2*p);
+   RenderCarousel(centerSlot+stepDirection*p);
+   if(stepProgress>=1){centerSlot+=stepDirection;presentedSlot=centerSlot;selected=SelectorNavigation.IndexAt(centerSlot,Count());UpdateIndicator();completedSteps++;stepDirection=0;EnsureSlots(centerSlot,0);}
+  }
+  static double VerticalEase(double p){return p*p*(3-2*p);}
+  void AdvanceVertical(double elapsed){
+   verticalProgress=Math.Min(1,verticalProgress+Math.Max(.001,Math.Min(.27,elapsed/SelectorNavigation.CategoryMs)));
+   double p=VerticalEase(verticalProgress);
+   foreach(var visual in verticalOutgoing)if(visual.Card!=null)visual.Translate.Y=H*.027-verticalDirection*p*H;
+   foreach(var visual in slots.Values)visual.Translate.Y=H*.027+verticalDirection*(1-p)*H;
+   renderedFrames++;
+   if(verticalProgress>=.5){UpdateIndicator();category.Content=group==0?"↑ Live":"↓ Static";}
+   if(verticalProgress>=1){CompleteVertical(true,true);int next=pendingCategory;pendingCategory=-1;if(next>=0&&next!=group){Switch(next);return;}}
+  }
+  void CompleteVertical(bool incoming,bool align){
+   if(!verticalActive)return;
+   verticalActive=false;
+   if(incoming){
+    foreach(var old in verticalOutgoing.ToArray())ReleaseCard(old);
+   }else{
+    foreach(var item in slots.Values.ToArray())ReleaseCard(item);slots.Clear();
+    group=verticalFromGroup;selected=verticalFromSelected;centerSlot=presentedSlot=verticalFromSlot;visualPosition=centerSlot;
+    slotGroup=group;slotCount=Count();foreach(var old in verticalOutgoing)if(old.Card!=null)slots.Add(old.VisualSlot,old);
+   }
+   verticalOutgoing.Clear();renderedGroup=group;
+   foreach(var item in slots.Values){if(align)item.Translate.Y=H*.027;item.Card.IsHitTestVisible=Math.Abs(item.VisualSlot-centerSlot)<=1;}
+   UpdateIndicator();category.Content=group==0?"↑ Live":"↓ Static";UpdateNavigationArrows(true);
+  }
+  void InterruptNavigation(bool align){
+   bool moving=Navigating;
+   if(verticalActive)CompleteVertical(verticalProgress>=.5,align);
+   DetachNavigationClock();pendingCategory=-1;pendingTaps=pendingRepeat=stepDirection=0;stepProgress=0;
+   if(!moving)return;
+   centerSlot=presentedSlot;selected=SelectorNavigation.IndexAt(centerSlot,Count());
+   if(align&&renderedOverview){RenderCarousel(centerSlot);EnsureSlots(centerSlot,0);}
+  }
+  void Animate(DependencyObject target,DependencyProperty dp,double goal,int ms){
+   var a=target as Animatable;var e=target as UIElement;
+   if(a==null&&e==null)return;
+   var basis=(double)(a!=null?a.GetAnimationBaseValue(dp):e.GetAnimationBaseValue(dp));
+   // Same target means the already-running transition is correct; do not restart it on key repeat.
+   if(Math.Abs(basis-goal)<.0005&&(ms>0||Math.Abs((double)target.GetValue(dp)-goal)<.0005))return;
+   double from=(double)target.GetValue(dp);
+   if(a!=null)a.BeginAnimation(dp,null);else e.BeginAnimation(dp,null);
+   target.SetValue(dp,goal);
+   if(ms<=0||Math.Abs(from-goal)<.0005)return;
+   var anim=new DoubleAnimation(from,goal,TimeSpan.FromMilliseconds(ms)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop};
+   if(a!=null)a.BeginAnimation(dp,anim,HandoffBehavior.SnapshotAndReplace);else e.BeginAnimation(dp,anim,HandoffBehavior.SnapshotAndReplace);
+  }
+  void Position(bool overview,int ms,bool holdPreview=false){
+   last[group]=selected;EnsureNearby();
+   foreach(var visual in slots.Values){
+    double d=visual.VisualSlot-centerSlot,n=Math.Abs(d);
+    double x=overview?d*SelectorNavigation.CardSpacing*W:d*.94*W,y=overview?H*.027:0;
+    double scale=overview?SelectorNavigation.ScaleAt(d):(d==0?1:SelectorNavigation.SideScale);
+    if(visual.Card.Visibility==Visibility.Hidden){
+     // Rehydrate offscreen pose before handing control back to the existing
+     // vertical or fullscreen animations; do not change those transitions.
+     double distance=visual.VisualSlot-visualPosition;
+     visual.Translate.X=distance*SelectorNavigation.CardSpacing*W;
+     visual.Scale.ScaleX=visual.Scale.ScaleY=SelectorNavigation.ScaleAt(distance);
+     visual.Card.Visibility=Visibility.Visible;
+    }
+    double opacity=overview||d==0?1:0;
+    int z=50-(int)Math.Min(100,n*12);if(Panel.GetZIndex(visual.Card)!=z)Panel.SetZIndex(visual.Card,z);
+    visual.Card.IsHitTestVisible=overview&&n<=1.15;var clip=overview?overviewClip:fullClip;if(!Object.ReferenceEquals(visual.Card.Clip,clip))visual.Card.Clip=clip;
+    Animate(visual.Scale,ScaleTransform.ScaleXProperty,scale,ms);Animate(visual.Scale,ScaleTransform.ScaleYProperty,scale,ms);
+    Animate(visual.Translate,TranslateTransform.XProperty,x,ms);Animate(visual.Translate,TranslateTransform.YProperty,y,ms);Animate(visual.Card,OpacityProperty,opacity,ms);
+   }
+   visualPosition=centerSlot;presentedSlot=centerSlot;UpdateIndicator();
+   category.Content=group==0?"↑ Live":"↓ Static";
+   category.Visibility=add.Visibility=manage.Visibility=info.Visibility=slideshowToggle.Visibility=overview?Visibility.Visible:Visibility.Collapsed;UpdateNavigationArrows(overview);
+   indicator.Visibility=overview&&Count()>0?Visibility.Visible:Visibility.Collapsed;helpPanel.Visibility=Visibility.Collapsed;slideshowPanel.Visibility=Visibility.Collapsed;caption.Visibility=overview&&Count()==0?Visibility.Visible:Visibility.Collapsed;
+   renderedGroup=group;renderedOverview=overview;
+   if(overview){if(!previewSuppressed)SchedulePreview(ms);}else if(!holdPreview)StopPreview();
   }
   DispatcherTimer settleTimer;RectangleGeometry overviewClip,fullClip;
   void SchedulePreview(int duration){
-   if(closing)return;
+   if(closing||Navigating||previewSuppressed)return;
    if(settleTimer!=null)settleTimer.Stop();
-   Entry target=group==1&&Count()>0?Manager.Groups[1][selected]:null;
+   Entry target=group==1&&Count()>0?CenterVisual():null;
    if(playing!=null&&playing!=target)StopPreview();
    if(settleTimer==null){settleTimer=new DispatcherTimer(DispatcherPriority.Background);settleTimer.Tick+=(s,e)=>{
-    settleTimer.Stop();if(closing||importing)return;TrimNearby();
-    if(group==0&&Count()>0&&Manager.Groups[0][selected].Card!=null)RenderOptions.SetBitmapScalingMode(Manager.Groups[0][selected].Card,BitmapScalingMode.HighQuality);
+    settleTimer.Stop();if(closing||importing||Navigating)return;TrimNearby();
     if(group==1)StartPreview();
    };}
    settleTimer.Interval=TimeSpan.FromMilliseconds(Math.Max(110,duration+45));settleTimer.Start();
   }
 
-  void StartPreview(){if(group!=1||Count()==0){StopPreview();return;}var e=Manager.Groups[1][selected];if(playing==e)return;StopPreview();playing=e;
+  void StartPreview(){if(group!=1||Count()==0||Navigating||previewSuppressed){StopPreview();return;}var e=CenterVisual();if(e==null)return;if(playing==e)return;StopPreview();playing=e;
    if(e.Project&&String.IsNullOrEmpty(e.PreviewPath)){status.Text="Web animation - press Enter to apply";return;}
    var path=e.Project?e.PreviewPath:e.Path;
    // Every preview begins with the poster visible. Native decoding supplies an actual
@@ -606,34 +901,70 @@ namespace JoyWallpaper {
    media=runner;runner.Start();
   }
   void StopPreview(){if(settleTimer!=null)settleTimer.Stop();if(media!=null){media.Dispose();media=null;}playing=null;}
-  void Switch(int next){if(closing||next==group)return;last[group]=selected;group=next;selected=Math.Min(last[group],Math.Max(0,Count()-1));status.Text="";Position(true,SelectorNavigation.CategoryMs);}
-  void Move(int delta){if(closing||Count()==0)return;selected=SelectorNavigation.Wrap(selected,Count(),delta);status.Text="";Position(true,SelectorNavigation.BrowseMs);}
-  void Import(){if(closing||importing)return;importing=true;StopPreview();
+  void Switch(int next){
+   if(closing||importing||applying)return;
+   if(verticalActive){pendingCategory=next==group?-1:next;return;}if(next==group)return;
+   InterruptNavigation(true);StopPreview();
+   if(!renderedOverview||realized.Count==0){last[group]=selected;group=next;selected=Math.Min(last[group],Math.Max(0,Count()-1));Position(true,SelectorNavigation.CategoryMs);return;}
+   Position(true,0);StopPreview();last[group]=selected;verticalFromGroup=group;verticalFromSelected=selected;verticalFromSlot=centerSlot;
+   verticalOutgoing.Clear();verticalOutgoing.AddRange(slots.Values);
+   foreach(var outgoing in verticalOutgoing){outgoing.Card.IsHitTestVisible=false;outgoing.Card.Opacity=1;}
+   slots.Clear();group=next;selected=Math.Min(last[group],Math.Max(0,Count()-1));centerSlot=presentedSlot=selected;visualPosition=centerSlot;
+   slotGroup=group;slotCount=Count();verticalDirection=next==1?-1:1;verticalProgress=0;verticalActive=true;
+   EnsureSlots(centerSlot,0);
+   foreach(var item in slots.Values){item.Card.IsHitTestVisible=false;item.Translate.Y=H*.027+verticalDirection*H;int z=50-(int)Math.Abs(item.VisualSlot-centerSlot)*12;Panel.SetZIndex(item.Card,z);}
+   status.Text="";slideshowPanel.Visibility=helpPanel.Visibility=Visibility.Collapsed;
+   AttachNavigationClock();
+  }
+  void Move(int delta,bool repeat=false){if(closing||importing||applying||Count()<2||!renderedOverview)return;delta=Math.Sign(delta);if(delta==0)return;
+   if(!Navigating){StopPreview();Position(true,0);StopPreview();status.Text="";}
+   if(repeat){pendingRepeat=delta;}else{pendingRepeat=0;pendingTaps+=delta;}
+   AttachNavigationClock();
+  }
+  void OnKeyUp(object sender,KeyEventArgs e){var action=SelectorNavigation.ForKey(e.Key);if((action==NavigationAction.Previous&&pendingRepeat<0)||(action==NavigationAction.Next&&pendingRepeat>0))pendingRepeat=0;}
+  void FinishModal(){
+   importing=false;ui.IsHitTestVisible=true;if(closing)return;
+   Activate();Focus();InvalidateVisual();field.InvalidateVisual();
+   Dispatcher.BeginInvoke(new Action(()=>{if(!closing&&!importing){InvalidateVisual();field.InvalidateVisual();SchedulePreview(150);}}),DispatcherPriority.Render);
+  }
+  async void Import(){if(closing||importing||applying)return;InterruptNavigation(true);importing=true;StopPreview();
    var d=new Win32.OpenFileDialog{Title="JoySpark - choose an image, video, GIF or ZIP",Filter="Wallpapers|*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.mp4;*.wmv;*.m4v;*.webm;*.gif;*.mov;*.mkv;*.avi;*.mpeg;*.mpg;*.m2ts;*.ogv;*.ts;*.zip",Multiselect=true};
-   try{if(d.ShowDialog(this)==true){int ok=0;string error=null;foreach(string f in d.FileNames){Entry e;int g;string err;if(Manager.Import(f,out g,out e,out err)){group=g;selected=Manager.Groups[g].Count-1;ok++;}else error=err;}Position(true,200);status.Text=ok+" file(s) added"+(error==null?"":" · "+error);}}
-   finally{importing=false;if(refreshSlideshow!=null)refreshSlideshow();Activate();Focus();SchedulePreview(170);}
+   try{if(d.ShowDialog(this)==true){
+    ui.IsHitTestVisible=false;status.Text="Adding wallpapers…";var files=d.FileNames;
+    var data=await Task.Run(()=>{var items=new List<Tuple<int,Entry>>();string error=null;foreach(string f in files){Entry e;int g;string err;if(Manager.Import(f,out g,out e,out err))items.Add(Tuple.Create(g,e));else error=err;}return Tuple.Create(items,error);});
+    foreach(var item in data.Item1){group=item.Item1;Manager.Groups[group].Add(item.Item2);selected=Manager.Groups[group].Count-1;}
+    Position(true,170);status.Text=data.Item1.Count+" file(s) added"+(data.Item2==null?"":" • "+data.Item2);
+   }}
+   catch(Exception ex){status.Text="Could not add wallpaper: "+ex.Message;}
+   finally{if(refreshSlideshow!=null)refreshSlideshow();FinishModal();}
   }
-  void RefreshAfterChange(){
-   StopPreview();foreach(var ent in realized.ToArray())ReleaseCard(ent);field.Children.Clear();renderedGroup=-1;bitmapCache.Clear();bitmapLru.Clear();lock(imageLock){wantedPaths.Clear();imageJobs.Clear();}
-   Manager.Load();
+  async Task RefreshAfterChange(){
+   StopPreview();var current=selected>=0&&selected<Count()?Manager.Groups[group][selected].Path:null;
+   var fresh=await Task.Run(()=>Manager.ReadCollections());
+   foreach(var ent in realized.ToArray())ReleaseCard(ent);field.Children.Clear();renderedGroup=-1;slotGroup=-1;renderedOverview=false;
+   lock(imageLock){wantedPaths.Clear();imageJobs.Clear();}
+   Manager.Groups=fresh;
    for(int g=0;g<2;g++){last[g]=Math.Max(0,Math.Min(last[g],Manager.Groups[g].Count-1));}
-   selected=Math.Max(0,Math.Min(selected,Count()-1));Position(true,170);
+   int restored=current==null?-1:Manager.Groups[group].FindIndex(x=>SlideshowSettings.SameFile(x.Path,current));
+   selected=restored>=0?restored:Math.Max(0,Math.Min(selected,Count()-1));Position(true,0);
+   if(refreshSlideshow!=null)refreshSlideshow();
   }
-
-  void RemoveCurrent(){
-   if(closing||Count()==0)return;Entry chosen=Manager.Groups[group][selected];
+  async void RemoveCurrent(){
+   if(closing||importing||applying||Count()==0)return;InterruptNavigation(true);Entry chosen=Manager.Groups[group][selected];
    importing=true;try{
     if(MessageBox.Show(this,chosen.Name+" will be permanently deleted from JoySpark. The original file is kept; this copy cannot be recovered. Continue?","Delete permanently",MessageBoxButton.YesNo,MessageBoxImage.Warning)==MessageBoxResult.Yes){
-     StopPreview();string err;if(Manager.DeleteEntryConfirmed(chosen,out err)){RefreshAfterChange();status.Text="Application copy deleted.";}else{status.Text=err;StartPreview();}
+     StopPreview();ui.IsHitTestVisible=false;status.Text="Removing wallpaper…";
+     var result=await Task.Run(()=>{string err;bool ok=Manager.DeleteEntryConfirmed(chosen,out err);return Tuple.Create(ok,err);});
+     if(result.Item1){await RefreshAfterChange();status.Text="Application copy deleted.";}else status.Text=result.Item2;
     }
-   }finally{importing=false;Activate();Focus();SchedulePreview(170);}
+   }catch(Exception ex){status.Text=ex.Message;}finally{FinishModal();}
   }
   void CollectionDialog(Window owner,bool archived){
    var area=SystemParameters.WorkArea;
    var dlg=new Window{Owner=owner,Title="JoySpark | Library",Width=Math.Min(900,area.Width-38),Height=Math.Min(660,area.Height-38),WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize,WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,Topmost=true,ShowInTaskbar=false,FontFamily=new FontFamily("Segoe UI")};
    var outer=new Border{Background=BrushOf("#e1101b2a"),BorderBrush=BrushOf("#3b5068"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),Padding=new Thickness(24)};dlg.Content=outer;
-   bool dialogClosing=false;Action closeAnimated=delegate{
-    if(dialogClosing)return;dialogClosing=true;var zoom=new ScaleTransform(1,1);outer.RenderTransformOrigin=new Point(.5,.5);outer.RenderTransform=zoom;
+   bool dialogClosing=false,operationBusy=false;dlg.Closing+=(s,e)=>{if(operationBusy)e.Cancel=true;};Action closeAnimated=delegate{
+    if(dialogClosing||operationBusy)return;dialogClosing=true;var zoom=new ScaleTransform(1,1);outer.RenderTransformOrigin=new Point(.5,.5);outer.RenderTransform=zoom;
     var fade=new DoubleAnimation(1,0,TimeSpan.FromMilliseconds(190)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}};
     var small=new DoubleAnimation(1,.975,TimeSpan.FromMilliseconds(190));zoom.BeginAnimation(ScaleTransform.ScaleXProperty,small);zoom.BeginAnimation(ScaleTransform.ScaleYProperty,small);
     fade.Completed+=(s,e)=>dlg.Close();outer.BeginAnimation(UIElement.OpacityProperty,fade);
@@ -672,7 +1003,7 @@ namespace JoyWallpaper {
    var left=new StackPanel{Orientation=Orientation.Horizontal};actions.Children.Add(left);var selectAll=StyledButton("Select visible","#202e40","#d6e0ec","#34465b",true);left.Children.Add(selectAll);var count=MenuText("0 selected",12,"#9eafc3",true);count.VerticalAlignment=VerticalAlignment.Center;count.Margin=new Thickness(12,0,0,0);left.Children.Add(count);
    var right=new StackPanel{Orientation=Orientation.Horizontal};Grid.SetColumn(right,1);actions.Children.Add(right);var action=StyledButton("Archive","#facc15","#172233","#facc15",true);right.Children.Add(action);var slideshowButton=StyledButton("Slideshow","#283d52","#d6e0ec","#526781",true);slideshowButton.ToolTip="Use selected static and local live wallpapers in slideshow";slideshowButton.Margin=new Thickness(8,0,0,0);right.Children.Add(slideshowButton);var delete=StyledButton("Delete permanently","#361f2a","#ffacb6","#74424f",true);delete.Margin=new Thickness(8,0,0,0);right.Children.Add(delete);
    var list=new WrapPanel{Orientation=Orientation.Horizontal};var scroll=new ScrollViewer{Content=list,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};panel.Children.Add(scroll);
-   bool inArchive=archived;int kind=0;var selectedPaths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var rows=new List<Entry>();var visible=new List<Entry>();bool rendering=false;
+   bool inArchive=archived;int kind=0;var selectedPaths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var rows=new List<Entry>();var visible=new List<Entry>();bool rendering=false;int renderGeneration=0;
    var imageCache=new Dictionary<string,BitmapSource>(StringComparer.OrdinalIgnoreCase);
    var displayedImages=new Dictionary<string,Image>(StringComparer.OrdinalIgnoreCase);
    var work=new Queue<Tuple<string,string>>();var queued=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var workLock=new object();bool workRunning=false,dialogAlive=true;
@@ -681,8 +1012,10 @@ namespace JoyWallpaper {
     lock(workLock){if(!dialogAlive||!queued.Add(path))return;work.Enqueue(Tuple.Create(path,thumb));if(workRunning)return;workRunning=true;}
     var worker=new Thread(delegate(){while(true){
      Tuple<string,string> job;lock(workLock){if(!dialogAlive||work.Count==0){workRunning=false;return;}job=work.Dequeue();}
-     bool ok=VideoThumb.TryCreate(job.Item1,job.Item2);
-     if(ok){try{dlg.Dispatcher.BeginInvoke(new Action(delegate(){if(!dialogAlive)return;Image shown;if(!displayedImages.TryGetValue(job.Item1,out shown))return;try{var img=Manager.LoadImage(job.Item2,360);if(imageCache.Count<96)imageCache[job.Item2]=img;shown.Source=img;}catch{}}),DispatcherPriority.Background);}catch{}}
+     BitmapSource img=null;try{if(File.Exists(job.Item2)||VideoThumb.TryCreate(job.Item1,job.Item2))img=Manager.LoadImage(job.Item2,360);}catch{}
+     var decoded=img;try{dlg.Dispatcher.BeginInvoke(new Action(delegate(){if(!dialogAlive)return;lock(workLock){queued.Remove(job.Item1);}if(decoded==null)return;
+      if(imageCache.Count<96)imageCache[job.Item2]=decoded;Image shown;if(displayedImages.TryGetValue(job.Item1,out shown))shown.Source=decoded;
+     }),DispatcherPriority.Background);}catch{}
     }});worker.IsBackground=true;worker.SetApartmentState(ApartmentState.STA);worker.Start();
    };
    double tileWidth=Math.Floor((dlg.Width-48-32-28)/3.0);double tileHeight=Math.Round(tileWidth*9/16.0);
@@ -696,12 +1029,15 @@ namespace JoyWallpaper {
      for(int i=0;i<kinds.Length;i++){kinds[i].Background=BrushOf(i==kind?"#334862":"#202e40");kinds[i].BorderBrush=BrushOf(i==kind?"#7894b3":"#34465b");}
      action.Content=inArchive?"Restore":"Archive";notice.Text=inArchive?"Archived wallpapers stay in the archive until you restore them.":"Archiving is reversible. Permanent deletion affects only the app copy; the original file is kept.";
      rows=inArchive?Manager.ArchiveEntries():Manager.Groups.SelectMany(g=>g).ToList();
+     var activePath=Manager.Selected();var nativePath=Native.CurrentWallpaper();
      selectedPaths.RemoveWhere(p=>!rows.Any(x=>String.Equals(x.Path,p,StringComparison.OrdinalIgnoreCase)));
      var term=search.Text.Trim();visible=rows.Where(x=>(kind==0||(kind==1&&!x.Motion)||(kind==2&&x.Motion))&&(term.Length==0||x.Name.IndexOf(term,StringComparison.CurrentCultureIgnoreCase)>=0)).OrderBy(x=>x.Motion).ThenBy(x=>x.Name).ToList();total.Text=visible.Count+" / "+rows.Count+" file(s)";
      list.Children.Clear();if(visible.Count==0){var empty=MenuText("No wallpapers to display.",18,"#a8bcd0",true);empty.Width=Math.Max(200,dlg.Width-80);empty.TextAlignment=TextAlignment.Center;empty.HorizontalAlignment=HorizontalAlignment.Center;empty.Margin=new Thickness(0,44,0,0);list.Children.Add(empty);}
-     displayedImages.Clear();
-     foreach(var item in visible){
-      bool active=!inArchive&&Manager.IsActive(item);
+     displayedImages.Clear();int generation=++renderGeneration;var snapshot=visible.ToArray();int first=0;
+     Action batch=null;batch=delegate{
+      if(!dialogAlive||generation!=renderGeneration)return;
+      rendering=true;try{int end=Math.Min(first+18,snapshot.Length);for(;first<end;first++){var item=snapshot[first];
+      bool active=!inArchive&&(SlideshowSettings.SameFile(item.Path,activePath)||SlideshowSettings.SameFile(item.Path,nativePath));
       var tile=new System.Windows.Controls.Primitives.ToggleButton{Tag=item,IsChecked=selectedPaths.Contains(item.Path),Template=tileTemplate,Width=tileWidth,Height=tileHeight,Margin=new Thickness(0,0,8,8),Focusable=true,Cursor=Cursors.Hand,ToolTip=item.Name+"  \u00b7  "+ItemMeta(item),Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0)};
       System.Windows.Automation.AutomationProperties.SetName(tile,item.Name+" "+(item.Motion?"live":"static"));
       var card=new Border{Background=BrushOf("#172638"),BorderBrush=BrushOf("#40546e"),BorderThickness=new Thickness(2),CornerRadius=new CornerRadius(12),Padding=new Thickness(2)};
@@ -709,9 +1045,9 @@ namespace JoyWallpaper {
       var placeholder=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};var icon=MenuText(item.Motion?"\u25b6":"\u25a7",27,"#a6c6ef",true);icon.HorizontalAlignment=HorizontalAlignment.Center;placeholder.Children.Add(icon);var label=MenuText("Loading preview",11,"#a8bcd0");placeholder.Children.Add(label);content.Children.Add(placeholder);
       var artwork=new Image{Stretch=Stretch.UniformToFill};content.Children.Add(artwork);displayedImages[item.Path]=artwork;
       string thumb=item.Motion?(item.Project?item.Thumb:Path.Combine(Manager.Root,"Thumbs",Path.GetFileNameWithoutExtension(item.Path)+".jpg")):item.Path;
-      if(!String.IsNullOrEmpty(thumb)&&File.Exists(thumb)){
-       try{BitmapSource img;if(!imageCache.TryGetValue(thumb,out img)){img=Manager.LoadImage(thumb,360);if(imageCache.Count<96)imageCache[thumb]=img;}artwork.Source=img;}catch{label.Text="No preview";}
-      }else if(item.Motion&&!item.Project&&!String.IsNullOrEmpty(thumb))queueImage(item.Path,thumb);else label.Text="No preview";
+      if(!String.IsNullOrEmpty(thumb)){
+       BitmapSource img;if(imageCache.TryGetValue(thumb,out img))artwork.Source=img;else if(!item.Project||File.Exists(thumb))queueImage(item.Path,thumb);else label.Text="No preview";
+      }else label.Text="No preview";
       var shade=new Border{Background=new LinearGradientBrush(Color.FromArgb(0,5,10,20),Color.FromArgb(210,5,10,20),90),VerticalAlignment=VerticalAlignment.Bottom,Height=45,IsHitTestVisible=false};content.Children.Add(shade);
       var badge=MenuText(active?"\u25cf ACTIVE":item.Motion?"\u25b6 LIVE":"\u25a7 STATIC",11,active?"#a8efbf":"#edf4ff",true);badge.Margin=new Thickness(10,0,0,9);badge.VerticalAlignment=VerticalAlignment.Bottom;badge.HorizontalAlignment=HorizontalAlignment.Left;badge.IsHitTestVisible=false;content.Children.Add(badge);
       var overlay=new Border{Background=BrushOf("#26facc15"),Visibility=Visibility.Collapsed,IsHitTestVisible=false};content.Children.Add(overlay);
@@ -721,22 +1057,32 @@ namespace JoyWallpaper {
       tile.Unchecked+=(s,e)=>{paint();if(rendering)return;selectedPaths.Remove(item.Path);update();};
       tile.MouseEnter+=(s,e)=>paint();tile.MouseLeave+=(s,e)=>paint();tile.GotKeyboardFocus+=(s,e)=>paint();tile.LostKeyboardFocus+=(s,e)=>paint();paint();
       list.Children.Add(tile);
-     }
-
+     }}finally{rendering=false;}
+      update();if(first<snapshot.Length)dlg.Dispatcher.BeginInvoke(batch,DispatcherPriority.Background);
+     };batch();
     }finally{rendering=false;}update();
    };
    library.Click+=(s,e)=>{if(!inArchive)return;inArchive=false;selectedPaths.Clear();kind=0;render();};archive.Click+=(s,e)=>{if(inArchive)return;inArchive=true;selectedPaths.Clear();kind=0;render();};
    for(int i=0;i<kinds.Length;i++){int k=i;kinds[i].Click+=(s,e)=>{kind=k;render();};}
-   search.TextChanged+=(s,e)=>render();
-   selectAll.Click+=(s,e)=>{bool all=visible.Count>0&&visible.All(v=>selectedPaths.Contains(v.Path));if(all)selectedPaths.Clear();else foreach(var entry in visible)selectedPaths.Add(entry.Path);render();};
-   Action<bool> perform=delegate(bool permanent){
+   var searchDebounce=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(150)};searchDebounce.Tick+=(s,e)=>{searchDebounce.Stop();if(!operationBusy&&!dialogClosing)render();};search.TextChanged+=(s,e)=>{searchDebounce.Stop();searchDebounce.Start();};dlg.Closed+=(s,e)=>searchDebounce.Stop();
+   selectAll.Click+=(s,e)=>{bool all=visible.Count>0&&visible.All(v=>selectedPaths.Contains(v.Path));if(all)selectedPaths.Clear();else foreach(var entry in visible)selectedPaths.Add(entry.Path);rendering=true;try{foreach(var tile in list.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>()){var ent=tile.Tag as Entry;if(ent!=null)tile.IsChecked=selectedPaths.Contains(ent.Path);}}finally{rendering=false;}update();};
+   Action<bool> perform=async delegate(bool permanent){
+    if(operationBusy||dialogClosing)return;
     var chosen=rows.Where(x=>selectedPaths.Contains(x.Path)).ToList();if(chosen.Count==0)return;
     var heading=permanent?"Delete permanently":inArchive?"Restore":"Archive";
     var prompt=permanent?chosen.Count+" app copy/copies will be permanently deleted. External originals are kept; these copies cannot be recovered. Continue?":chosen.Count+(inArchive?" copy/copies will be restored. Continue?":" copy/copies will be archived. Continue?");if(!inArchive&&chosen.Any(x=>Manager.IsActive(x)))prompt+=" The active wallpaper will be replaced by a static wallpaper.";
     if(MessageBox.Show(dlg,prompt,heading,MessageBoxButton.YesNo,permanent?MessageBoxImage.Warning:MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
-    int done=0;string err=null;foreach(var ent in chosen){string problem;bool ok=permanent?(inArchive?Manager.DeleteCopy(ent,true,out problem):Manager.DeleteEntryConfirmed(ent,out problem)):(inArchive?Manager.RestoreOne(ent,out problem):Manager.RemoveEntryConfirmed(ent,out problem));if(ok)done++;else err=problem;}
-    status.Text=done+" copy/copies "+(permanent?"permanently deleted.":inArchive?"restored.":"archived.")+(err==null?"":" "+err);selectedPaths.Clear();Manager.Load();render();notice.Text=status.Text;notice.Foreground=BrushOf(err==null?"#9ce3c7":"#ffacb6");
+    operationBusy=true;panel.IsEnabled=false;notice.Text="Updating collection…";
+    bool wasArchive=inArchive;
+    try{
+     var result=await Task.Run(()=>{int done=0;string err=null;foreach(var ent in chosen){string problem;bool ok=permanent?(wasArchive?Manager.DeleteCopy(ent,true,out problem):Manager.DeleteEntryConfirmed(ent,out problem)):(wasArchive?Manager.RestoreOne(ent,out problem):Manager.RemoveEntryConfirmed(ent,out problem));if(ok)done++;else err=problem;}
+      return Tuple.Create(done,err,Manager.ReadCollections());});
+     string failure=result.Item2;Manager.Groups=result.Item3;
+     status.Text=result.Item1+" copy/copies "+(permanent?"permanently deleted.":wasArchive?"restored.":"archived.")+(failure==null?"":" "+failure);selectedPaths.Clear();render();notice.Text=status.Text;notice.Foreground=BrushOf(failure==null?"#9ce3c7":"#ffacb6");
+    }catch(Exception ex){notice.Text=ex.Message;notice.Foreground=BrushOf("#ffacb6");}
+    finally{operationBusy=false;panel.IsEnabled=true;dlg.InvalidateVisual();dlg.Activate();}
    };
+
    slideshowButton.Click+=(s,e)=>{
     var chosen=rows.Where(x=>!inArchive&&!x.Project&&selectedPaths.Contains(x.Path)).Select(x=>x.Path).ToList();if(chosen.Count==0)return;
     try{SlideshowSettings.SaveSelection(Manager.Root,chosen);var cfg=SlideshowSettings.Load(Manager.Root);cfg.Mode="selected";cfg.Save(Manager.Root);notice.Text="Slideshow uses "+chosen.Count+" selected wallpaper(s), every "+cfg.Minutes+" min. Change the interval from the JoySpark tray menu.";notice.Foreground=BrushOf("#9ce3c7");}
@@ -748,34 +1094,44 @@ namespace JoyWallpaper {
    render();dlg.ShowDialog();
   }
 
-  void Manage(){
-   if(closing||importing)return;importing=true;StopPreview();
-   try{CollectionDialog(this,false);RefreshAfterChange();}finally{importing=false;Activate();Focus();SchedulePreview(170);}
+  async void Manage(){
+   if(closing||importing||applying)return;InterruptNavigation(true);importing=true;StopPreview();
+   try{CollectionDialog(this,false);ui.IsHitTestVisible=false;await RefreshAfterChange();}catch(Exception ex){status.Text=ex.Message;}finally{FinishModal();}
   }
-  void OnKey(object s,KeyEventArgs e){if(applying){e.Handled=true;return;}if(closing)return;if(slideshowPanel!=null&&slideshowPanel.Visibility==Visibility.Visible){if(e.Key==Key.Escape){slideshowPanel.Visibility=Visibility.Collapsed;e.Handled=true;}return;}if((Keyboard.Modifiers&(ModifierKeys.Control|ModifierKeys.Alt|ModifierKeys.Windows))==ModifierKeys.None){
+  void OnKey(object s,KeyEventArgs e){if(applying||importing){e.Handled=true;return;}if(closing)return;if(slideshowPanel!=null&&slideshowPanel.Visibility==Visibility.Visible){if(e.Key==Key.Escape){slideshowPanel.Visibility=Visibility.Collapsed;e.Handled=true;}return;}if((Keyboard.Modifiers&(ModifierKeys.Control|ModifierKeys.Alt|ModifierKeys.Windows))==ModifierKeys.None){
     switch(SelectorNavigation.ForKey(e.Key)){
-     case NavigationAction.Previous:Move(-1);e.Handled=true;return;
-     case NavigationAction.Next:Move(1);e.Handled=true;return;
+     case NavigationAction.Previous:Move(-1,e.IsRepeat);e.Handled=true;return;
+     case NavigationAction.Next:Move(1,e.IsRepeat);e.Handled=true;return;
      case NavigationAction.Live:Switch(1);e.Handled=true;return;
      case NavigationAction.Static:Switch(0);e.Handled=true;return;
     }
    }
    switch(e.Key){case Key.Enter:Commit();break;case Key.Escape:Cancel();break;case Key.Delete:RemoveCurrent();break;default:return;}e.Handled=true;}
-  async void Commit(){if(closing||importing||applying||Count()==0)return;StopPreview();
-   Entry chosen=Manager.Groups[group][selected];applying=true;ui.IsHitTestVisible=false;status.Text="Applying wallpaper…";
+  async void Commit(){if(closing||importing||applying)return;
+   InterruptNavigation(false);if(Count()==0)return;
+   Entry chosen=Manager.Groups[group][selected];applying=true;ui.IsHitTestVisible=false;
+   if(settleTimer!=null)settleTimer.Stop();
    bool ok=false;string error=null;
    try{
-    if(chosen.Motion){
-     var result=await System.Threading.Tasks.Task.Run(()=>{string problem;bool resultOk=Manager.Apply(chosen,out problem);return Tuple.Create(resultOk,problem);});
-     ok=result.Item1;error=result.Item2;
-    }else ok=Manager.Apply(chosen,out error);
+    // Leave the currently applied desktop alone while the chosen card fills the selector.
+    // The selector remains the visual cover until Windows/the live engine confirms the switch.
+    status.Text="";Position(false,240,true);
+    await Task.Delay(255);
+    if(media is CardPreview)((CardPreview)media).HoldFrame();else StopPreview();
+    // Only expose a small, delayed, truthful busy indicator if the actual engine is still preparing.
+    var applyingWork=Task.Run(()=>{string problem;bool resultOk=Manager.Apply(chosen,out problem);return Tuple.Create(resultOk,problem);});
+    var delayed=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(700)};
+    delayed.Tick+=(s,e)=>{delayed.Stop();if(applying&&!applyingWork.IsCompleted)status.Text="⋯";};delayed.Start();
+    Tuple<bool,string> result;
+    try{result=await applyingWork;}finally{delayed.Stop();status.Text="";}
+    ok=result.Item1;error=result.Item2;
    }catch(Exception ex){error=ex.Message;Manager.Log("Apply failed: "+error);}
    finally{applying=false;ui.IsHitTestVisible=true;}
-   if(!ok){status.Text=String.IsNullOrWhiteSpace(error)?"Wallpaper could not be applied.":error;StartPreview();return;}
-   closing=true;status.Text="";Position(false,280);var t=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(320)};t.Tick+=(s,e)=>{t.Stop();Close();};t.Start();
+   if(!ok){StopPreview();status.Text=String.IsNullOrWhiteSpace(error)?"Wallpaper could not be applied.":error;Position(true,200);return;}
+   closing=true;status.Text="";Close();
   }
   public void Cancel(){
-   if(closing||applying)return;closing=true;if(settleTimer!=null)settleTimer.Stop();ui.IsHitTestVisible=false;
+   if(closing||applying||importing)return;InterruptNavigation(false);closing=true;if(settleTimer!=null)settleTimer.Stop();ui.IsHitTestVisible=false;
    var scale=new ScaleTransform(1,1);ui.RenderTransformOrigin=new Point(.5,.5);ui.RenderTransform=scale;
    var ease=new CubicEase{EasingMode=EasingMode.EaseOut};var fade=new DoubleAnimation(ui.Opacity,0,TimeSpan.FromMilliseconds(230)){EasingFunction=ease};
    var shrink=new DoubleAnimation(1,.965,TimeSpan.FromMilliseconds(230)){EasingFunction=ease};scale.BeginAnimation(ScaleTransform.ScaleXProperty,shrink);scale.BeginAnimation(ScaleTransform.ScaleYProperty,shrink);
@@ -785,13 +1141,15 @@ namespace JoyWallpaper {
   }
  }
  static class Program {
-  static Selector window;static HwndSource source;static Forms.NotifyIcon tray;static System.Windows.Application app;static Mutex mutex;
+  static Selector window;static HwndSource source;static Forms.NotifyIcon tray;static System.Windows.Application app;static Mutex mutex;static bool standaloneExit;static DispatcherTimer standaloneExitTimer;
   [STAThread] static void Main(string[] args){
    try{
+    if(InstallationLifecycle.SetupInProgress(Manager.Root))return;
     if(args.Contains("--self-test")){Manager.Load();int loaded=0;foreach(var e in Manager.Groups[0]){if(Manager.LoadImage(e.Path,320).PixelWidth>0)loaded++;}int vids=Manager.Groups[1].Count;File.WriteAllText(Path.Combine(Manager.Root,"self-test.txt"),"images="+loaded+" motion="+vids+"\n"+(loaded==Manager.Groups[0].Count?"PASS - current collection decoded":"FAIL"));return;}
     if(args.Contains("--resume-selected")){Manager.ResumeSelected();return;}
     if(args.Length>=2&&args[0]=="--auto-cycle"){Environment.ExitCode=Manager.AutoCycle(args[1])?0:2;return;}
     if(args.Contains("--navigation-check")){Environment.ExitCode=SelectorNavigation.SelfTest()?0:1;return;}
+    if(args.Contains("--carousel-stress-check")){try{app=new System.Windows.Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};var demo=new Selector(()=>{});Environment.ExitCode=demo.CarouselStressCheck()?0:1;}catch(Exception e){Manager.Log("Carousel stress: "+e.ToString());Environment.ExitCode=2;}return;}
     if(args.Contains("--slideshow-check")){Environment.ExitCode=Manager.SlideshowCount("static")>0&&Manager.SlideshowCount("live")>0?0:1;return;}
     if(args.Length>=2&&args[0]=="--navigation-preview-images"){try{app=new System.Windows.Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};var demo=new Selector(()=>{});demo.SaveNavigationPreviewImages(args[1]);Environment.ExitCode=0;}catch(Exception e){Manager.Log("Navigation preview: "+e.ToString());Environment.ExitCode=1;}return;}
     if(args.Length>=2&&args[0]=="--slideshow-preview-images"){try{app=new System.Windows.Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};var demo=new Selector(()=>{});demo.SaveSlideshowPreviewImages(args[1]);Environment.ExitCode=0;}catch(Exception e){Manager.Log("Preview capture: "+e.ToString());Environment.ExitCode=1;}return;}
@@ -809,12 +1167,15 @@ namespace JoyWallpaper {
     if(!Native.RegisterHotKey(source.Handle,4201,0x0001|0x4000,0x57)){Manager.Log("Hotkey unavailable");MessageBox.Show("Alt + W is already used by another application.","JoySpark");source.Dispose();return;}
     Manager.Log("Ready: Alt+W");
     tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location),Text="JoySpark (Alt+W)",Visible=true};
-    var menu=new Forms.ContextMenuStrip();menu.Items.Add("Choose wallpaper",null,(s,e)=>app.Dispatcher.BeginInvoke(new Action(Toggle)));menu.Items.Add("Restore previous wallpaper",null,(s,e)=>app.Dispatcher.BeginInvoke(new Action(Manager.Restore)));menu.Items.Add("Exit JoySpark",null,(s,e)=>app.Dispatcher.BeginInvoke(new Action(Exit)));tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>app.Dispatcher.BeginInvoke(new Action(Toggle));app.Run();
+    var menu=new Forms.ContextMenuStrip();menu.Items.Add("Choose wallpaper",null,(s,e)=>app.Dispatcher.BeginInvoke(new Action(Toggle)));menu.Items.Add("Stop live / restore previous wallpaper",null,(s,e)=>app.Dispatcher.BeginInvoke(new Action(Manager.Restore)));menu.Items.Add("Exit JoySpark (keep wallpaper)",null,(s,e)=>app.Dispatcher.BeginInvoke(new Action(Exit)));tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>app.Dispatcher.BeginInvoke(new Action(Toggle));app.Run();
    }catch(Exception e){Manager.Log("Fatal "+e.ToString());}
   }
-  static IntPtr Hook(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled){if(msg==0x0312&&w.ToInt32()==4201){handled=true;app.Dispatcher.BeginInvoke(new Action(Toggle));}return IntPtr.Zero;}
-  static void Toggle(){if(window!=null){window.Cancel();return;}window=new Selector(()=>window=null);window.Show();}
-  static void Exit(){if(window!=null)window.Cancel();Native.UnregisterHotKey(source.Handle,4201);source.Dispose();tray.Visible=false;tray.Dispose();try{Manager.StopMotor();}catch{}Manager.Log("Stopped");app.Shutdown();}
+  static IntPtr Hook(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled){if(msg==0x8002){handled=true;app.Dispatcher.BeginInvoke(new Action(Exit));}else if(msg==0x0312&&w.ToInt32()==4201){handled=true;app.Dispatcher.BeginInvoke(new Action(Toggle));}return IntPtr.Zero;}
+  static void Toggle(){if(standaloneExit||InstallationLifecycle.SetupInProgress(Manager.Root))return;if(window!=null){window.Cancel();return;}window=new Selector(()=>window=null);window.Show();}
+  static void Exit(){if(standaloneExit)return;standaloneExit=true;
+   Action finish=delegate{if(window!=null){window.Cancel();return;}if(standaloneExitTimer!=null)standaloneExitTimer.Stop();Native.UnregisterHotKey(source.Handle,4201);source.Dispose();tray.Visible=false;tray.Dispose();Manager.Log("Selector and tray exited; active wallpaper retained");app.Shutdown();};
+   standaloneExitTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};standaloneExitTimer.Tick+=(s,e)=>finish();standaloneExitTimer.Start();finish();
+  }
  }
 }
 

@@ -121,7 +121,7 @@ namespace JoyWallpaper {
    else if(Directory.Exists(selected)){if(!Under(selected,Path.Combine(root,"Projects"))||(File.GetAttributes(selected)&FileAttributes.ReparsePoint)!=0)throw new IOException("Project outside owned collection.");LivelyProjects.ReadProject(selected);}
    else throw new FileNotFoundException();}
   public int Run(){try{
-   EnsureAllowed();start=DateTime.UtcNow;stop=new EventWaitHandle(false,EventResetMode.ManualReset,"Local\\JoyIndependentWallpaperStopV1");stop.Reset();app=new System.Windows.Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+   EnsureAllowed();start=DateTime.UtcNow;stop=new EventWaitHandle(false,EventResetMode.ManualReset,InstallationLifecycle.PlayerStopName(root));stop.Reset();app=new System.Windows.Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
    app.DispatcherUnhandledException+=(s,e)=>{State("ERROR "+e.Exception.Message);e.Handled=true;Close();};
    IntPtr icons;parent=ShellSurface.EnsureHost(out icons);if(parent==IntPtr.Zero){State("ERROR Could not find a compatible Windows desktop wallpaper surface.");return 2;}
    ShellSurface.Rect r;if(!ShellSurface.GetSurfaceSize(parent,out r)){State("ERROR Desktop wallpaper surface has an invalid size.");return 2;}int w=r.R-r.L,h=r.B-r.T;screenWidth=w;screenHeight=h;
@@ -148,7 +148,8 @@ namespace JoyWallpaper {
     }
    }catch(Exception e){Log("Poster fallback: "+e.Message);}
    long knownPeriod,knownBlend;
-   if(BufferedLoop.KnownSmart(path,out knownPeriod,out knownBlend)){
+   BufferedLoop.KnownSmart(path,out knownPeriod,out knownBlend);
+   {
     try{
      gpu=new DirectGpuLoop(window.Handle,app.Dispatcher,path,screenWidth,screenHeight,knownPeriod,knownBlend,
       (w,h)=>MarkReady("direct GPU video "+w+"x"+h),
@@ -217,7 +218,10 @@ namespace JoyWallpaper {
   void Close(){try{if(pulse!=null)pulse.Stop();if(gpu!=null){gpu.Dispose();gpu=null;}if(media!=null){media.Dispose();media=null;}if(web!=null){web.Dispose();web=null;}if(window!=null){window.Dispose();window=null;}if(layer!=IntPtr.Zero){ShellSurface.DestroyWindow(layer);layer=IntPtr.Zero;}if(stop!=null){stop.Dispose();stop=null;}Log("Independent host stopped");if(app!=null)app.Shutdown();}catch{}}
  }
  static class IndependentMain {
-  [STAThread]static int Main(string[] args){if(args.Length<1)return 1;string root=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,".."));return new DesktopPlayer(root,Path.GetFullPath(args[0]),args.Contains("--test")).Run();}
+  [STAThread]static int Main(string[] args){if(args.Length<1)return 1;string root=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,".."));
+   if(InstallationLifecycle.SetupInProgress(root))return 6;
+   bool first;using(var gate=new Mutex(true,InstallationLifecycle.PlayerMutexName(root),out first)){if(!first)return 7;try{return new DesktopPlayer(root,Path.GetFullPath(args[0]),args.Contains("--test")).Run();}finally{gate.ReleaseMutex();}}
+  }
  }
 }
 

@@ -5,8 +5,8 @@ namespace JoyWallpaper{
  sealed class CardPreview:IDisposable{
   sealed class Frame{public byte[] Bytes;public long Due,Local,Duration;}
   readonly Grid host;readonly string path;readonly int targetW,targetH;readonly Action<int,int> opened;readonly Action<Exception> failed;
-  readonly DispatcherTimer timer;readonly Stopwatch clock=new Stopwatch();
-  BlockingCollection<Frame> queue;ConcurrentQueue<byte[]> free;Thread worker;volatile bool disposed;bool ready,reported;Frame pending;
+  readonly DispatcherTimer timer;readonly Stopwatch clock=new Stopwatch();readonly SemaphoreSlim frameReturned=new SemaphoreSlim(0,1);
+  BlockingCollection<Frame> queue;ConcurrentQueue<byte[]> free;Thread worker;volatile bool disposed;bool ready,reported,held;Frame pending;
   int width,height,stride;Image surface;WriteableBitmap bitmap;long position,shown;
   public TimeSpan Position{get{return TimeSpan.FromTicks(Math.Max(0,position));}}
   public bool HasFrame{get{return ready;}}
@@ -30,7 +30,7 @@ namespace JoyWallpaper{
     host.Dispatcher.BeginInvoke(new Action(()=>{if(!disposed)timer.Start();}),DispatcherPriority.Background);
     long offset=0,first=0,last=-1,dur=mf.FrameTicks;int n=0,rawFrames=0;bool keepPoster=true;
     while(!disposed){
-     byte[] bytes;if(!free.TryDequeue(out bytes)){Thread.Sleep(4);continue;}
+     byte[] bytes;if(!free.TryDequeue(out bytes)){frameReturned.Wait(100);continue;}
      long ts,d;if(!mf.Read(bytes,out ts,out d)){
       free.Enqueue(bytes);if(n<2)throw new IOException("No visible preview frame.");
       offset+=last+dur;mf.Rewind();n=0;last=-1;rawFrames=0;keepPoster=true;continue;
@@ -46,6 +46,7 @@ namespace JoyWallpaper{
    }}catch(Exception e){Report(e);}
   }
   void Report(Exception e){try{host.Dispatcher.BeginInvoke(new Action(()=>{if(disposed||reported)return;reported=true;timer.Stop();if(surface!=null)host.Children.Remove(surface);surface=null;bitmap=null;if(failed!=null)failed(e);}),DispatcherPriority.Background);}catch{}}
+  void WakeDecoder(){if(frameReturned.CurrentCount==0)try{frameReturned.Release();}catch(SemaphoreFullException){}}
   void Draw(Frame f){
    if(bitmap==null){
     bitmap=new WriteableBitmap(width,height,96,96,PixelFormats.Bgr32,null);
@@ -54,17 +55,19 @@ namespace JoyWallpaper{
     surface=new Image{Source=bitmap,Stretch=Stretch.UniformToFill,IsHitTestVisible=false};
     RenderOptions.SetBitmapScalingMode(surface,BitmapScalingMode.HighQuality);Panel.SetZIndex(surface,3);host.Children.Add(surface);
    }else bitmap.WritePixels(new Int32Rect(0,0,width,height),f.Bytes,stride,0);
-   position=f.Local;shown++;free.Enqueue(f.Bytes);
+   position=f.Local;shown++;free.Enqueue(f.Bytes);WakeDecoder();
   }
   void Tick(){
    if(disposed||reported||queue==null)return;
    try{
     if(!ready){if(queue.Count<2||!queue.TryTake(out pending))return;Draw(pending);pending=null;clock.Start();ready=true;if(opened!=null)opened(width,height);return;}
     if(pending==null&&!queue.TryTake(out pending))return;long due=clock.Elapsed.Ticks;Frame newest=null;
-    while(pending!=null&&pending.Due<=due){if(newest!=null)free.Enqueue(newest.Bytes);newest=pending;pending=null;queue.TryTake(out pending);}
+    while(pending!=null&&pending.Due<=due){if(newest!=null){free.Enqueue(newest.Bytes);WakeDecoder();}newest=pending;pending=null;queue.TryTake(out pending);}
     if(newest!=null)Draw(newest);
    }catch(Exception e){Report(e);}
   }
-  public void Dispose(){if(disposed)return;disposed=true;timer.Stop();clock.Stop();if(surface!=null)host.Children.Remove(surface);surface=null;bitmap=null;pending=null;}
+  // Freeze the latest actual frame for the fullscreen apply transition without a second ongoing decoder.
+  public void HoldFrame(){if(disposed)return;held=true;disposed=true;WakeDecoder();timer.Stop();clock.Stop();pending=null;}
+  public void Dispose(){if(disposed&&!held)return;disposed=true;held=false;WakeDecoder();timer.Stop();clock.Stop();if(surface!=null)host.Children.Remove(surface);surface=null;bitmap=null;pending=null;}
  }
 }

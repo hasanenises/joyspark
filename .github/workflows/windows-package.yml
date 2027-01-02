@@ -23,7 +23,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Compress-Archive -Path dist\JoyWallpaperTrigger.exe,dist\JoyWallpaperUI.exe,dist\Static,dist\Motion,dist\Thumbs,dist\Independent -DestinationPath payload.zip
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\JoySpark.ico /out:JoySpark-Setup-x64.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /resource:payload.zip,JoySpark.Payload src\JoySparkSetup.cs
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\JoySpark.ico /out:JoySpark-Setup-x64.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /resource:payload.zip,JoySpark.Payload src\JoySparkSetup.cs src\InstallationLifecycle.cs
           if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed" }
           Get-FileHash JoySpark-Setup-x64.exe -Algorithm SHA256
       # Security-review build only. No installer is distributed from this workflow.
