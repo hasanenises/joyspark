@@ -9,8 +9,8 @@ using System.Text;
 [assembly: AssemblyProduct("JoySpark")]
 [assembly: AssemblyTitle("JoySpark")]
 [assembly: AssemblyDescription("JoySpark Live Wallpaper Manager")]
-[assembly: AssemblyVersion("0.2.6.0")]
-[assembly: AssemblyFileVersion("0.2.6.0")]
+[assembly: AssemblyVersion("0.2.7.0")]
+[assembly: AssemblyFileVersion("0.2.7.0")]
 class JoyWallpaperTrigger:ApplicationContext {
  const int WM_HOTKEY=0x312, WM_CLOSE=0x10, WM_OPEN=0x8001, WM_PREPARE_UPDATE=0x8002, ID=4201;
  [DllImport("user32.dll",SetLastError=true)]static extern bool RegisterHotKey(IntPtr h,int id,uint mod,uint key);
@@ -46,7 +46,7 @@ class JoyWallpaperTrigger:ApplicationContext {
   slideshowMenu.DropDownItems.Add(intervalMenu);changeNow=new ToolStripMenuItem("Change now");changeNow.Click+=(s,e)=>{if(slideshow.Mode=="selected"&&SlideshowSettings.ReadSelection(root).Count==0){Balloon("Choose and save wallpapers in Slideshow → Custom first.");return;}due=DateTime.UtcNow;Tick();};slideshowMenu.DropDownItems.Add(changeNow);return slideshowMenu;
  }
  ToolStripMenuItem updateMenu,autoCheckMenu; System.Windows.Forms.Timer updateTimer,updatePoll,installerPoll; Process installerProcess;
- Thread updateWorker; bool updateDownload,updateManual,updateBalloon;
+ Thread updateWorker; bool updateDownload,updateManual,updateBalloon,workerRetryable;int updateFailures;
  JoySparkUpdateInfo offer,workerOffer,readyOffer; string workerPath,workerError,readyPath;
  string UpdatesOffPath{get{return Path.Combine(root,"update-checks-off.txt");}}
  string UpdateNotifiedPath{get{return Path.Combine(root,"update-notified.txt");}}
@@ -76,8 +76,8 @@ class JoyWallpaperTrigger:ApplicationContext {
   if(exitPending||updateWorker!=null||readyPath!=null||installerProcess!=null)return;
   var installed=JoySparkUpdater.InstalledVersion(root);
   if(installed==null){if(manual)Balloon("Installed version information is unavailable.");return;}
-  workerOffer=null;workerPath=null;workerError=null;updateDownload=false;updateManual=manual;
-  updateWorker=new Thread(()=>{try{workerOffer=JoySparkUpdater.Check(installed);}catch(Exception e){workerError=e.Message;}}){IsBackground=true};
+  workerOffer=null;workerPath=null;workerError=null;workerRetryable=false;updateDownload=false;updateManual=manual;
+  updateWorker=new Thread(()=>{try{workerOffer=JoySparkUpdater.Check(installed);}catch(Exception e){RecordUpdateFailure(e);}}){IsBackground=true};
   updateWorker.Start();updatePoll.Start();RefreshUpdateMenu();
  }
  void UpdateAction(){
@@ -86,21 +86,36 @@ class JoyWallpaperTrigger:ApplicationContext {
   if(offer==null){StartUpdateCheck(true);return;}
   var selected=offer;
   if(MessageBox.Show("JoySpark "+selected.Version+" is available. Download its verified installer now? You will confirm before opening Setup.","JoySpark",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
-  workerOffer=null;workerPath=null;workerError=null;updateDownload=true;updateManual=true;
+  workerOffer=null;workerPath=null;workerError=null;workerRetryable=false;updateDownload=true;updateManual=true;
   updateWorker=new Thread(()=>{try{
     var current=JoySparkUpdater.Check(JoySparkUpdater.InstalledVersion(root));
     if(current==null||!current.Version.Equals(selected.Version)||current.Sha256!=selected.Sha256||current.Size!=selected.Size||current.Url!=selected.Url)throw new IOException("Release changed. Check again.");
     workerOffer=current;workerPath=JoySparkUpdater.Download(current);
-  }catch(Exception e){workerError=e.Message;}}){IsBackground=true};
+  }catch(Exception e){RecordUpdateFailure(e);}}){IsBackground=true};
   updateWorker.Start();updatePoll.Start();RefreshUpdateMenu();
+ }
+ void RecordUpdateFailure(Exception failure){
+  workerRetryable=JoySparkUpdater.CanRetry(failure);
+  workerError=JoySparkUpdater.FailureMessage(failure);
+  Log("Update detail: "+failure.GetType().Name+": "+failure.Message);
+ }
+ void ScheduleUpdateAfterFailure(){
+  if(updateDownload||!workerRetryable||!autoCheckMenu.Checked||exitPending)return;
+  // Recover when network/DNS was unavailable at login, without repeated
+  // popups or a 24-hour wait. Stop quick retries after three failed checks.
+  int[] minutes={2,5,15};updateTimer.Stop();
+  updateTimer.Interval=updateFailures<minutes.Length?minutes[updateFailures++]*60*1000:24*60*60*1000;
+  updateTimer.Start();
  }
  void FinishUpdateWork(){
   if(updateWorker==null||updateWorker.IsAlive)return;
   updateWorker.Join(); updateWorker=null;updatePoll.Stop();
   if(exitPending){JoySparkUpdater.Cleanup(workerPath);return;}
-  if(workerError!=null){Log("Update: "+workerError);if(updateDownload)offer=null;RefreshUpdateMenu();if(updateManual)Balloon("Update check or download failed. Please try again.");return;}
+  if(workerError!=null){Log("Update: "+workerError);if(updateDownload)offer=null;ScheduleUpdateAfterFailure();RefreshUpdateMenu();if(updateManual)Balloon(workerError);return;}
+  updateFailures=0;
+  if(autoCheckMenu.Checked&&!updateDownload){updateTimer.Stop();updateTimer.Interval=24*60*60*1000;updateTimer.Start();}
   if(updateDownload){readyPath=workerPath;readyOffer=workerOffer;RefreshUpdateMenu();ConfirmLaunchUpdate();return;}
-  offer=workerOffer;RefreshUpdateMenu();
+  offer=workerOffer;Log(offer==null?"Update: check succeeded; no verified newer stable release.":"Update: check succeeded; verified release "+offer.Version+" available.");RefreshUpdateMenu();
   if(offer==null){if(updateManual)Balloon("No verified newer stable release is available.");return;}
   if(!autoCheckMenu.Checked&&!updateManual)return;
   string version=offer.Version.ToString();bool notify=true;try{notify=File.ReadAllText(UpdateNotifiedPath).Trim()!=version;}catch{}

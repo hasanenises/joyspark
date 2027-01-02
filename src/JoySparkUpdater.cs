@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 internal sealed class JoySparkUpdateInfo {
@@ -63,7 +67,68 @@ internal static class JoySparkUpdater {
     internal static bool IsAssetRedirect(Uri uri) {
         return uri!=null && uri.IsAbsoluteUri && uri.Scheme==Uri.UriSchemeHttps && uri.IsDefaultPort && String.IsNullOrEmpty(uri.UserInfo) && (String.Equals(uri.Host,"release-assets.githubusercontent.com",StringComparison.OrdinalIgnoreCase)||String.Equals(uri.Host,"objects.githubusercontent.com",StringComparison.OrdinalIgnoreCase));
     }
+    // The Framework compiler targets the CLR v4 compatibility defaults
+    // (SSL 3 / TLS 1.0 on some current Windows installations). Select TLS
+    // 1.2 for this process before making any GitHub request. Do not modify
+    // Windows/registry TLS settings or certificate validation.
+    internal static void ConfigureTransport() {
+        ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+    }
+    internal static bool CanRetry(Exception failure) {
+        var e=failure as WebException;if(e==null)return false;
+        switch(e.Status) {
+            case WebExceptionStatus.NameResolutionFailure:
+            case WebExceptionStatus.ProxyNameResolutionFailure:
+            case WebExceptionStatus.ConnectFailure:
+            case WebExceptionStatus.Timeout:
+            case WebExceptionStatus.ConnectionClosed:
+            case WebExceptionStatus.ReceiveFailure:
+            case WebExceptionStatus.SendFailure:
+            case WebExceptionStatus.KeepAliveFailure:
+            case WebExceptionStatus.PipelineFailure:
+                return true;
+            case WebExceptionStatus.ProtocolError:
+                var response=e.Response as HttpWebResponse;
+                if(response==null||!String.IsNullOrEmpty(response.Headers["Retry-After"]))return false;
+                int code=(int)response.StatusCode;
+                return code==502||code==503||code==504;
+            default: return false; // No retry on invalid certificates, TLS errors or access/rate-limit errors.
+        }
+    }
+    internal static T WithRetry<T>(Func<T> operation,Action<int> delay) {
+        for(int attempt=0;;attempt++){
+            try{return operation();}
+            catch(WebException e){
+                if(attempt>=2||!CanRetry(e))throw;
+                if(e.Response!=null)e.Response.Dispose();
+                delay(attempt==0?750:2000);
+            }
+        }
+    }
+    internal static string FailureMessage(Exception failure) {
+        var e=failure as WebException;
+        if(e==null)return "Update could not complete. "+failure.Message;
+        try {
+            switch(e.Status) {
+                case WebExceptionStatus.NameResolutionFailure:
+                case WebExceptionStatus.ProxyNameResolutionFailure:
+                    return "GitHub DNS lookup failed. Check internet/DNS or try a different network.";
+                case WebExceptionStatus.SecureChannelFailure:
+                    return "Secure TLS connection to GitHub failed. Check Windows updates, date/time and network.";
+                case WebExceptionStatus.TrustFailure:
+                    return "GitHub certificate validation failed. Check Windows date/time and trusted certificates.";
+                case WebExceptionStatus.Timeout:
+                    return "GitHub connection timed out. Try again when internet is stable.";
+                case WebExceptionStatus.ProtocolError:
+                    var response=e.Response as HttpWebResponse;int code=response==null?0:(int)response.StatusCode;
+                    if(code==403||code==429)return "GitHub access is limited or rate-limited. Try again later.";
+                    return "GitHub returned HTTP "+code+". Try again later.";
+                default:return "GitHub connection failed ("+e.Status+"). Check the internet connection.";
+            }
+        }finally{if(e.Response!=null)e.Response.Dispose();}
+    }
     static HttpWebResponse Request(Uri uri,bool metadata) {
+        ConfigureTransport();
         var req=(HttpWebRequest)WebRequest.Create(uri);
         req.Method="GET"; req.AllowAutoRedirect=false; req.UserAgent="JoySpark-Updater/1.0"; req.Timeout=15000; req.ReadWriteTimeout=15000;
         req.Accept=metadata?"application/vnd.github+json":"application/octet-stream";
@@ -71,6 +136,9 @@ internal static class JoySparkUpdater {
     }
     internal static JoySparkUpdateInfo Check(Version installed) {
         if(installed==null)return null;
+        return WithRetry(()=>CheckOnce(installed),Thread.Sleep);
+    }
+    static JoySparkUpdateInfo CheckOnce(Version installed) {
         try {
             using(var response=Request(new Uri(Api),true)) {
                 if(response.StatusCode!=HttpStatusCode.OK)throw new IOException("Release lookup did not succeed.");
@@ -79,7 +147,7 @@ internal static class JoySparkUpdater {
                     return ParseRelease(Encoding.UTF8.GetString(output.ToArray()),installed);
                 }
             }
-        }catch(WebException e){var response=e.Response as HttpWebResponse;if(response!=null){var code=response.StatusCode;response.Dispose();if(code==HttpStatusCode.NotFound)return null;}throw;}
+        }catch(WebException e){var response=e.Response as HttpWebResponse;if(response!=null&&response.StatusCode==HttpStatusCode.NotFound){response.Dispose();return null;}throw;}
     }
     internal static bool Verify(string path,JoySparkUpdateInfo info) {
         try {
@@ -102,6 +170,20 @@ internal static class JoySparkUpdater {
             Directory.Delete(dir,false);
         }catch{}
     }
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern SafeFileHandle CreateFileW(string name,uint access,uint share,IntPtr security,uint disposition,uint flags,IntPtr template);
+    internal static void PreserveInternetZone(string path,Uri origin) {
+        // The CLR v4 legacy path parser rejects NTFS alternate data streams
+        // before reaching the OS. Open only the intended stream via the native
+        // Unicode file API; never launch the installer if marking fails.
+        using(var handle=CreateFileW(path+":Zone.Identifier",0x40000000,1,IntPtr.Zero,2,0x80,IntPtr.Zero)){
+            if(handle.IsInvalid)throw new Win32Exception(Marshal.GetLastWin32Error(),"Could not preserve the installer Internet security zone.");
+            using(var stream=new FileStream(handle,FileAccess.Write)){
+                byte[] mark=Encoding.UTF8.GetBytes("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl="+origin.AbsoluteUri+"\r\n");
+                stream.Write(mark,0,mark.Length);stream.Flush(true);
+            }
+        }
+    }
     internal static string Download(JoySparkUpdateInfo info) {
         if(info==null)throw new ArgumentNullException("info");
         string dir=Path.Combine(Path.GetTempPath(),"JoySpark-Update-"+Guid.NewGuid().ToString("N"));
@@ -109,7 +191,8 @@ internal static class JoySparkUpdater {
         try {
             Uri uri=info.Url; bool complete=false;
             for(int redirects=0;redirects<=4;redirects++) {
-                using(var response=Request(uri,false)){
+                // Only retry a failed GET before its response body/file is opened.
+                using(var response=WithRetry(()=>Request(uri,false),Thread.Sleep)){
                     int code=(int)response.StatusCode;
                     if(code==301 || code==302 || code==303 || code==307 || code==308) {
                         Uri next; string location=response.Headers[HttpResponseHeader.Location];
@@ -126,7 +209,7 @@ internal static class JoySparkUpdater {
             }
             if(!complete || !Verify(path,info))throw new IOException("Installer SHA-256 or size verification failed.");
             // Preserve the internet security zone for normal Windows executable checks.
-            File.WriteAllText(path+":Zone.Identifier","[ZoneTransfer]\r\nZoneId=3\r\nHostUrl="+info.Url.AbsoluteUri+"\r\n");
+            PreserveInternetZone(path,info.Url);
             verified=true;return path;
         }finally{if(!verified)Cleanup(path);}
     }

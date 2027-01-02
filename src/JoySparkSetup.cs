@@ -18,7 +18,7 @@ using System.Threading.Tasks;
 
 internal static class JoySparkSetup {
     // Bump this version to match the approved vMAJOR.MINOR.PATCH release tag.
-    internal const string CurrentVersion="0.2.6";
+    internal const string CurrentVersion="0.2.7";
     const string Payload = "JoySpark.Payload";
     static readonly string[] Required = { "JoyWallpaperTrigger.exe", "JoyWallpaperUI.exe", @"Independent\JoyWallpaperPlayer.exe", @"Independent\Microsoft.Web.WebView2.Core.dll", @"Independent\Microsoft.Web.WebView2.Wpf.dll", @"Independent\WebView2Loader.dll" };
     static readonly string[] Samples = {"Static","Motion","Thumbs"};
@@ -217,7 +217,7 @@ internal static class JoySparkSetup {
         if(Array.IndexOf(args,"--self-test")>=0) return SelfTest();
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
         string dest=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"JoyWallpaperSelector");
-        // Versions before 0.2.6 closed themselves before opening the verified
+        // Versions before 0.2.7 closed themselves before opening the verified
         // installer. New versions keep playing until the actual Update click.
         bool legacyHandoff=Array.IndexOf(args,"--wait-for-exit")>=0,completed=false,busy=false,legacyRestored=false,allowLegacyRecovery=true;
 
